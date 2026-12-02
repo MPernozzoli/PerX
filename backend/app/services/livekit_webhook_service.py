@@ -291,33 +291,38 @@ class LiveKitWebhookService:
         if not room_name:
             return None
         return (await db.execute(
-            select(CommunicationSession).where(CommunicationSession.livekit_room_name == room_name).limit(1)
+            select(CommunicationSession).where(
+                CommunicationSession.livekit_room_name == room_name,
+                CommunicationSession.external_provider == "didww",
+            )
         )).scalar_one_or_none()
 
     async def _find_session(
         self, db: AsyncSession, sip: SIPParticipant, payload: dict[str, Any]
     ) -> CommunicationSession | None:
         room_name = str((payload.get("room") or {}).get("name") or "")
+        # LiveKit participant identities are scoped to a room. Repeat callers
+        # can reuse the same identity in a distinct inbound call.
+        if room_name:
+            return await self._find_session_by_room(db, room_name)
         filters = []
         if sip.sip_call_id_full:
             filters.append(Call.livekit_sip_call_id_full == sip.sip_call_id_full)
         if sip.sip_call_id:
             filters.append(Call.livekit_sip_call_id == sip.sip_call_id)
-        if sip.identity:
-            filters.append(Call.livekit_participant_identity == sip.identity)
-        if not filters and room_name:
-            filters.append(Call.livekit_room_name == room_name)
         if not filters:
             return None
         result = await db.execute(
             select(CommunicationSession)
             .join(Call, Call.session_id == CommunicationSession.id)
-            .where(or_(*filters))
+            .where(CommunicationSession.external_provider == "didww", or_(*filters))
             .limit(1)
         )
         return result.scalar_one_or_none()
 
     async def _update_existing_call(self, db: AsyncSession, session: CommunicationSession, sip: SIPParticipant) -> None:
+        if session.state in TERMINAL_STATES:
+            return
         call = (await db.execute(select(Call).where(Call.session_id == session.id).limit(1))).scalar_one_or_none()
         if call is None:
             return
