@@ -69,27 +69,28 @@ async def notify_incoming_call(db: AsyncSession, session_id: str) -> int:
 
     display_name = session.display_name or "Chiamata in arrivo"
     caller_handle = call.from_value if call else ""
-    env_label = "sandbox" if settings.APNS_USE_SANDBOX else "production"
     sent = 0
     for tok in tokens:
         payload = {
             "session_id": session_id,
             "caller_name": display_name,
             "caller_handle": caller_handle or "",
-            "has_video": session.transport == "livekit",
+            "has_video": session.transport == "livekit" and session.external_provider != "didww",
         }
         ok = await apns_service.send(
             tok.token,
             payload,
             push_type="voip",
             priority=10,
+            expiration=0,
+            environment=tok.environment,
             bundle_id=tok.bundle_id,
         )
         if ok:
             sent += 1
-            logger.info("VoIP push sent: token=%s… env=%s session=%s", tok.token[:8], env_label, session_id)
+            logger.info("VoIP push sent: env=%s session=%s", tok.environment, session_id)
         else:
-            logger.warning("VoIP push failed: token=%s… env=%s session=%s", tok.token[:8], env_label, session_id)
+            logger.warning("VoIP push failed: env=%s session=%s", tok.environment, session_id)
     return sent
 
 
