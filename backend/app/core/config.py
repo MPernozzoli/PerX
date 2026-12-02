@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     LIVEKIT_API_KEY: Optional[str] = None
     LIVEKIT_API_SECRET: Optional[str] = None
     LIVEKIT_TOKEN_TTL_SECONDS: int = 3600
+    # PSTN is brokered by LiveKit SIP. DIDWW credentials stay in the LiveKit
+    # trunks and are never configured on a PerX client or in this service.
+    PSTN_DEFAULT_REGION: str = "IT"
+    PSTN_ALLOW_INTERNATIONAL: bool = False
 
     # Platform bridge: server-to-server key for external admin panels (PynkStudio)
     # to call /api/v1/admin/* without a human JWT session. See routes_admin.py /

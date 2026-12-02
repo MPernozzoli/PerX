@@ -44,7 +44,6 @@ OUTWARD_CAPABILITIES: frozenset[str] = frozenset(
         "chat_colleghi",
         "whatsapp",
         "telegram",
-        "chiamate_perx",
         "messaggi_esterni",
         "link_pubblici",
         "programmazione_rete",
@@ -93,6 +92,8 @@ def capabilities_for(settings: dict | None) -> dict[str, bool]:
         for key in OUTWARD_CAPABILITIES:
             base[key] = False
         base["sala_regia"] = True
+        # Existing Chiari tenants may still have the previous false value saved.
+        base["chiamate_perx"] = True
     return base
 
 

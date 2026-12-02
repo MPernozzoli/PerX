@@ -10,6 +10,7 @@ from app.domain.tenant_capabilities import allows, apply_profile_locks, capabili
 def test_chiari_profile_locks_outward_functions():
     settings = chiari_settings(allowed_domains=["chiarisrl.it"], internal_emails=["perito@chiarisrl.it"])
     settings["capabilities"]["portal_assicurati"] = True
+    settings["capabilities"]["chiamate_perx"] = False
     settings["portal_domains"] = ["chiari.example"]
     locked = apply_profile_locks(settings)
     caps = capabilities_for(locked)
@@ -19,7 +20,7 @@ def test_chiari_profile_locks_outward_functions():
     assert caps["videoperizia"] is False
     assert caps["inviti_utenti"] is False
     assert caps["whatsapp"] is False
-    assert caps["chiamate_perx"] is False
+    assert caps["chiamate_perx"] is True
     assert caps["link_pubblici"] is False
     assert caps["studio_condiviso"] is False
     assert caps["posta"] is True

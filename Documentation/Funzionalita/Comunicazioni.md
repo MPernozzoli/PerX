@@ -1,6 +1,6 @@
 ---
 tags: [perx, funzionalita, comunicazioni]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Comunicazioni
@@ -12,6 +12,14 @@ ogni comunicazione — mail, messaggio, chiamata — viene collegata al sinistro
 mostrata in una vista ibrida cronologica unica, indipendentemente dal canale. Una rubrica
 integrata mantiene assicurati, agenzie, agenti e liquidatori sempre disponibili nel contesto del
 sinistro.
+
+## Telefonia PerX per Chiari
+
+Il backend abilita `chiamate_perx` anche per le configurazioni Chiari che conservano
+il vecchio valore disattivato. La migrazione 045 estende la numerazione con assegnazione
+utente e trunk LiveKit. L’uscita PSTN richiede un DID assegnato e un trunk outbound.
+Il webhook firmato `/api/v1/communications/livekit/webhook` associa gli ingressi tramite
+DID e trunk. Il collaudo su linea richiede la configurazione LiveKit/DIDWW.
 
 ## Componenti lato app (`PerX/Services/`, `PerX/Views/Comunicazioni/`)
 

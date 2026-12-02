@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +42,8 @@ from app.services.communication_extension_service import (
 )
 from app.services.communication_service import CommunicationService
 from app.services.livekit_token_service import LiveKitNotConfiguredError
+from app.services.livekit_webhook_service import LiveKitWebhookError, LiveKitWebhookService
+from app.services.pstn_service import PSTNError
 from app.api.capability_deps import require_capability
 
 router = APIRouter()
@@ -162,6 +164,8 @@ async def start_communication(
         )
     except LiveKitNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PSTNError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/sessions/{session_id}/livekit-token", response_model=CommunicationLiveKitTokenResponse)
@@ -224,6 +228,24 @@ async def provider_webhook(
         payload=payload.payload,
         tenant_id=payload.tenant_id,
     )
+
+
+@router.post("/livekit/webhook", status_code=202)
+async def livekit_webhook(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive a raw signed LiveKit webhook without any client-provided tenant ID."""
+    body = await request.body()
+    if len(body) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
+    service = LiveKitWebhookService()
+    try:
+        payload = service.verify_and_decode(body, request.headers.get("authorization"))
+        return await service.handle(db, payload)
+    except LiveKitWebhookError as exc:
+        # Do not echo signature/credential details to an unauthenticated sender.
+        raise HTTPException(status_code=401, detail="Invalid LiveKit webhook") from exc
 
 
 @router.post("/scheduled", response_model=ScheduledCommunicationResponse)
@@ -311,7 +333,7 @@ async def _tenant_user(db: AsyncSession, current_user: User, user_id: str) -> Us
         select(User).where(
             User.id == user_id,
             User.tenant_id == current_user.tenant_id,
-            User.is_active == True,
+            User.is_active.is_(True),
         )
     )
     user = result.scalar_one_or_none()
