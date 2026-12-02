@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.models.communication import Call, CallLog, CallParticipant, CommunicationSession, PhoneNumber, ProviderWebhookEvent
 from app.models.user import User
 from app.services.communication_contact_resolver import CommunicationContactResolver
-from app.services.pstn_service import normalize_phone_number
+from app.services.pstn_service import PSTNDestinationError, normalize_phone_number
 
 try:
     from livekit import api as livekit_api
@@ -33,6 +33,19 @@ TERMINAL_STATES = {"ended", "completed", "failed", "cancelled", "expired", "miss
 
 class LiveKitWebhookError(RuntimeError):
     pass
+
+
+def normalize_sip_caller(value: str | None) -> str | None:
+    """LiveKit's SIP caller can contain international digits without a plus."""
+    if not value:
+        return None
+    caller = value.strip()
+    if caller.isascii() and caller.isdigit() and not caller.startswith("0"):
+        caller = "+" + caller
+    try:
+        return normalize_phone_number(caller)
+    except PSTNDestinationError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -184,7 +197,7 @@ class LiveKitWebhookService:
         if not room_name:
             await db.commit()
             return {"status": "ignored", "event_id": event_id, "reason": "missing_room"}
-        caller = self._normalize_optional(sip.remote_phone_number)
+        caller = normalize_sip_caller(sip.remote_phone_number)
         caller_context = await CommunicationContactResolver().resolve_caller(
             db, tenant_id=number.tenant_id, phone_number=caller
         )
