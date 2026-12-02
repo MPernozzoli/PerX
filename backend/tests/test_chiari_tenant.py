@@ -131,6 +131,43 @@ def test_dated_rules_and_claim_mapping_keep_counts_without_names():
     assert "Mario Rossi" not in json_summary(summary)
 
 
+def test_chiari_import_keeps_real_operational_dates_without_inventing_assignment():
+    mapped = map_claim("tenant", {
+        "rif_chiari": "26-123456",
+        "stato": "CHIUSO",
+        "compagnia": "Vittoria",
+        "data_incarico": "2026-01-02",
+        "data_chiusura": "2026-02-03",
+        "atti_inviati": [
+            {"ora": "2026-01-10T09:00:00+00:00"},
+            {"ora": "2026-01-12T09:00:00+00:00"},
+        ],
+        "atto_firmato": {"data": "2026-01-15"},
+    })
+    assert mapped["compagnia"] == "Vittoria Assicurazioni S.p.A."
+    assert mapped["compagnia_id"]
+    assert mapped["data_assegnazione"] is None
+    assert mapped["data_invio_atto"] == "2026-01-12T09:00:00+00:00"
+    assert mapped["data_ritorno_atto"] == "2026-01-15"
+    assert mapped["closed_at"] == "2026-02-03"
+    other = map_claim("tenant", {"rif_chiari": "26-123457", "compagnia": "Altra compagnia"})
+    assert other["compagnia_id"] is None
+
+
+def test_incremental_sync_protects_later_perx_changes_and_manual_states():
+    from datetime import datetime, timezone
+    from scripts.import_chiari_sinistri import _can_sync_state
+
+    claim = {"state_changed_at": "2026-12-01T10:00:00+00:00", "stato_corrente": "chiusa"}
+    existing = {"stato_corrente": "atto_inviato", "updated_at": datetime(2026, 11, 27, tzinfo=timezone.utc),
+                "manual_state_at": None}
+    assert _can_sync_state(claim, existing)
+    assert not _can_sync_state(claim, {**existing, "manual_state_at": datetime(2026, 11, 28, tzinfo=timezone.utc)})
+    assert not _can_sync_state(claim, {**existing, "updated_at": datetime(2026, 12, 2, tzinfo=timezone.utc)})
+    assert not _can_sync_state({**claim, "state_changed_at": None}, existing)
+    assert not _can_sync_state(claim, {**existing, "stato_corrente": "chiusa"})
+
+
 def test_chiari_open_states_use_perx_substati():
     from app.domain.chiari_states import perx_state
 

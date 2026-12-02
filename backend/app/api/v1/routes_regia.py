@@ -257,6 +257,9 @@ async def take_job(
         tenant_id=current_user.tenant_id,
         worker_id=payload.worker_id,
         mac_idle=payload.mac_idle,
+        supported_job_types=payload.supported_job_types,
+        supported_model_levels=payload.supported_model_levels,
+        supported_resources=payload.supported_resources,
     )
     await db.commit()
     return LeaseResponse(job=JobResponse.model_validate(job) if job else None)
@@ -279,6 +282,18 @@ async def heartbeat_job(
         await db.commit()
     except RegiaError as exc:
         raise _as_http(exc) from exc
+    return job
+
+
+@router.get("/lavori/{job_id}", response_model=JobResponse)
+async def get_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    job = await RegiaService.get_job(db, current_user.tenant_id, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lavoro non trovato")
     return job
 
 

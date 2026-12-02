@@ -51,6 +51,7 @@ from app.api.v1 import (
     routes_realtime,
     routes_devices,
     routes_regia,
+    routes_agent_bridge,
 )
 from app.services.inspection_workflow_service import InspectionAutomationRuntime
 from app.services.video_inspection_workflow_service import VideoInspectionAutomationRuntime
@@ -135,6 +136,7 @@ app.include_router(routes_folder_packages.router, prefix="/api/v1/folder-package
 app.include_router(routes_realtime.router, prefix="/api/v1/realtime", tags=["realtime"])
 app.include_router(routes_devices.router, prefix="/api/v1/devices", tags=["devices"])
 app.include_router(routes_regia.router, prefix="/api/v1/regia", tags=["regia"])
+app.include_router(routes_agent_bridge.router, prefix="/api/v1/agent", tags=["agent-bridge"])
 
 
 @app.get("/")

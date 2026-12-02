@@ -313,6 +313,31 @@ def _email_metadata(email: Email) -> dict:
         return {}
 
 
+async def _linked_claim_refs(
+    db: AsyncSession,
+    tenant_id: str,
+    email_ids: list[str],
+) -> dict[str, str]:
+    """Usa il legame relazionale quando `sinistroRef` manca dai metadati."""
+    if not email_ids:
+        return {}
+    result = await db.execute(
+        select(EmailClaimLink.email_id, Claim.external_ref)
+        .join(Claim, Claim.id == EmailClaimLink.claim_id)
+        .where(
+            EmailClaimLink.tenant_id == tenant_id,
+            Claim.tenant_id == tenant_id,
+            EmailClaimLink.email_id.in_(email_ids),
+        )
+        .order_by(EmailClaimLink.created_at.asc())
+    )
+    refs: dict[str, str] = {}
+    for email_id, external_ref in result.all():
+        if external_ref and email_id not in refs:
+            refs[email_id] = external_ref
+    return refs
+
+
 def _resolve_resend_schedule_from_address(account_id: str, current_user: User) -> str:
     try:
         return ResendEmailService.resolve_from_address(account_id=account_id, user=current_user)
@@ -702,8 +727,10 @@ async def compat_list_emails(
     if mailbox:
         query = query.where(Email.mailbox_id == mailbox)
     result = await db.execute(query.order_by(Email.received_at.desc()).limit(limit))
+    emails = list(result.scalars().all())
+    linked_refs = await _linked_claim_refs(db, current_user.tenant_id, [email.id for email in emails])
     items = []
-    for email in result.scalars().all():
+    for email in emails:
         if user:
             recipients = json.loads(email.to_addresses or "[]")
             copied = json.loads(email.cc_addresses or "[]")
@@ -718,7 +745,7 @@ async def compat_list_emails(
             "senderName": None,
             "date": email.received_at,
             "category": email.status,
-            "sinistroRef": metadata.get("sinistroRef"),
+            "sinistroRef": metadata.get("sinistroRef") or linked_refs.get(email.id),
             "direction": metadata.get("direction") or ("out" if email.status.startswith("outbound") or email.status == "scheduled" else "in"),
             "mailbox": email.mailbox_id,
             "isRead": metadata.get("isRead", True),
@@ -766,6 +793,7 @@ async def compat_email_detail(
     if not email:
         raise HTTPException(status_code=404, detail="Email not found")
     metadata = _email_metadata(email)
+    linked_refs = await _linked_claim_refs(db, current_user.tenant_id, [email.id])
     return {
         "id": email.id,
         "subject": email.subject or "(Senza oggetto)",
@@ -776,7 +804,7 @@ async def compat_email_detail(
         "bodyText": email.body_text,
         "bodyHtml": email.body_html,
         "category": email.status,
-        "sinistroRef": metadata.get("sinistroRef"),
+        "sinistroRef": metadata.get("sinistroRef") or linked_refs.get(email.id),
         "direction": metadata.get("direction") or ("out" if email.status.startswith("outbound") or email.status == "scheduled" else "in"),
         **attachment_notice_fields(metadata),
     }
@@ -793,7 +821,7 @@ async def compat_associate_email(
         select(Email).where(
             Email.tenant_id == current_user.tenant_id,
             (Email.id == message_id) | (Email.message_id == message_id),
-        )
+        ).with_for_update()
     )
     email = email_result.scalar_one_or_none()
     if not email:
@@ -816,6 +844,10 @@ async def compat_associate_email(
             link_type="primary",
             created_by="hub_compat",
         ))
+    metadata = _email_metadata(email)
+    metadata["sinistroRef"] = claim.external_ref or claim.id
+    metadata["match"] = "manuale"
+    email.raw_headers = json.dumps(metadata)
     await EmailRoutingService.reroute_disabled_user_email(db, email, claim_ids=[claim.id])
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

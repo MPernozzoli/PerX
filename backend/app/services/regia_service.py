@@ -382,6 +382,9 @@ class RegiaService:
         tenant_id: str,
         worker_id: str,
         mac_idle: bool = False,
+        supported_job_types: list[str] | None = None,
+        supported_model_levels: list[str] | None = None,
+        supported_resources: list[str] | None = None,
     ) -> ProcessJob | None:
         now = _now()
         expired = (
@@ -392,13 +395,15 @@ class RegiaService:
                     ProcessJob.phase.is_not(None),
                     ProcessJob.lease_expires_at.is_not(None),
                     ProcessJob.lease_expires_at < now,
-                )
+                ).with_for_update(skip_locked=True)
             )
         ).scalars().all()
         for stale in expired:
             stale.status = "pending"
             stale.lease_owner = None
             stale.lease_expires_at = None
+        if expired:
+            await db.flush()
         busy_rows = (
             await db.execute(
                 select(ProcessJob.resource).where(
@@ -422,13 +427,17 @@ class RegiaService:
                     ProcessJob.available_at <= now,
                 )
                 .order_by(ProcessJob.priority.desc(), ProcessJob.created_at.asc())
+                .with_for_update(skip_locked=True)
             )
         ).scalars().all()
         job = next(
             (
                 item
                 for item in pending
-                if risorsa_libera(item.resource, busy.get(item.resource or "", 0), mac_libero=mac_idle)
+                if (supported_job_types is None or item.job_type in supported_job_types)
+                and (supported_model_levels is None or (item.model_level or "L0") in supported_model_levels)
+                and (supported_resources is None or (item.resource or "nessuna") in supported_resources)
+                and risorsa_libera(item.resource, busy.get(item.resource or "", 0), mac_libero=mac_idle)
             ),
             None,
         )
@@ -574,6 +583,13 @@ class RegiaService:
         return list(result.scalars().all())
 
     @staticmethod
+    async def get_job(db: AsyncSession, tenant_id: str, job_id: str) -> ProcessJob | None:
+        result = await db.execute(
+            select(ProcessJob).where(ProcessJob.tenant_id == tenant_id, ProcessJob.id == job_id)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
     async def profile(db: AsyncSession, tenant: Tenant) -> dict:
         from app.domain.tenant_capabilities import capabilities_for, workflow_profile
 
@@ -644,8 +660,12 @@ async def _open_job(db: AsyncSession, tenant_id: str, claim_id: str, job_id: str
 
 
 async def _owned_job(db: AsyncSession, tenant_id: str, job_id: str, worker_id: str) -> ProcessJob:
-    job = await db.get(ProcessJob, job_id)
-    if job is None or job.tenant_id != tenant_id or job.status != "processing" or job.lease_owner != worker_id:
+    result = await db.execute(
+        select(ProcessJob).where(ProcessJob.id == job_id, ProcessJob.tenant_id == tenant_id).with_for_update()
+    )
+    job = result.scalar_one_or_none()
+    if (job is None or job.status != "processing" or job.lease_owner != worker_id
+            or job.lease_expires_at is None or job.lease_expires_at <= _now()):
         raise RegiaError("Lavoro non in carico a questo worker")
     return job
 

@@ -667,10 +667,13 @@ async def link_email_to_claims(
     return found
 
 
-async def _ensure_claim_link(db: AsyncSession, email: Email, claim_keys: list[ClaimMailKey]) -> None:
-    existing = await db.execute(select(EmailClaimLink.id).where(EmailClaimLink.email_id == email.id).limit(1))
-    if existing.first() is not None:
-        return
+async def _ensure_claim_link(
+    db: AsyncSession, email: Email, claim_keys: list[ClaimMailKey], *, known_unlinked: bool = False,
+) -> None:
+    if not known_unlinked:
+        existing = await db.execute(select(EmailClaimLink.id).where(EmailClaimLink.email_id == email.id).limit(1))
+        if existing.first() is not None:
+            return
     found = match_mail_to_claims(
         claim_keys,
         email.subject or "",
@@ -690,21 +693,30 @@ async def _ensure_claim_link(db: AsyncSession, email: Email, claim_keys: list[Cl
 
 
 async def _relink_unmatched(db: AsyncSession, tenant_id: str, claim_keys: list[ClaimMailKey]) -> int:
-    result = await db.execute(
-        select(Email)
-        .where(
-            Email.tenant_id == tenant_id,
-            Email.message_id.like("gmail:%"),
-            ~Email.id.in_(select(EmailClaimLink.email_id)),
-            Email.raw_headers.is_(None) | ~Email.raw_headers.contains('"match"'),
+    # Il cursore per ID evita che 200 mail realmente senza corrispondenza
+    # impediscano per sempre il recupero delle mail più vecchie.
+    cursor = ""
+    processed = 0
+    while True:
+        result = await db.execute(
+            select(Email)
+            .where(
+                Email.tenant_id == tenant_id,
+                Email.message_id.like("gmail:%"),
+                Email.id > cursor,
+                ~Email.id.in_(select(EmailClaimLink.email_id)),
+            )
+            .order_by(Email.id.asc())
+            .limit(200)
+            .with_for_update(skip_locked=True)
         )
-        .order_by(Email.received_at.desc())
-        .limit(200)
-    )
-    rows = list(result.scalars().all())
-    for email in rows:
-        await _ensure_claim_link(db, email, claim_keys)
-    return len(rows)
+        rows = list(result.scalars().all())
+        if not rows:
+            return processed
+        for email in rows:
+            await _ensure_claim_link(db, email, claim_keys, known_unlinked=True)
+        processed += len(rows)
+        cursor = rows[-1].id
 
 
 def _add_claim_links(db: AsyncSession, tenant_id: str, email_id: str, found: MailClaimMatch) -> None:

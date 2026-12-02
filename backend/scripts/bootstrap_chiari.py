@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import settings
 from app.core.security import get_password_hash
+from app.domain.chiari_import import VITTORIA_ASSICURAZIONI, vittoria_company_id_for
 from app.domain.chiari_rules import extract_dated_rules
 from app.domain.chiari_states import CHIARI_STATES
 from app.domain.tenant_capabilities import chiari_settings
@@ -69,6 +70,25 @@ def _rules(path: Path | None) -> list[dict[str, str]]:
     if path and path.is_file():
         rules.extend(extract_dated_rules(path.read_text(encoding="utf-8")))
     return rules
+
+
+async def ensure_vittoria_company(conn, tenant_id: str, now: datetime) -> str:
+    """Riusa la rubrica già esistente del tenant senza crearne un duplicato."""
+    existing = await conn.fetchval(
+        "SELECT id FROM rubrica_compagnie WHERE tenant_id = $1 AND lower(nome) LIKE '%vittoria%' ORDER BY created_at LIMIT 1",
+        tenant_id,
+    )
+    if existing:
+        return existing
+    return await conn.fetchval(
+        """
+        INSERT INTO rubrica_compagnie (id, tenant_id, nome, gruppo, codice, is_active, created_at, updated_at)
+        VALUES ($1, $2, $3, 'Vittoria Assicurazioni', 'VIT', true, $4, $4)
+        ON CONFLICT (tenant_id, nome) DO UPDATE SET updated_at = rubrica_compagnie.updated_at
+        RETURNING id
+        """,
+        vittoria_company_id_for(tenant_id), tenant_id, VITTORIA_ASSICURAZIONI, now,
+    )
 
 
 async def _apply(args: argparse.Namespace, tenant_settings: dict, rules: list[dict[str, str]]) -> None:
@@ -166,6 +186,7 @@ async def _apply(args: argparse.Namespace, tenant_settings: dict, rules: list[di
                 user_id,
                 role_id,
             )
+            await ensure_vittoria_company(conn, tenant_id, now)
             for state in CHIARI_STATES:
                 await conn.execute(
                     """

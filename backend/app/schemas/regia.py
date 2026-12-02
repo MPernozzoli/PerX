@@ -114,6 +114,7 @@ class JobResponse(BaseModel):
     retry_count: int = 0
     last_error: str | None = None
     input_json: dict[str, Any] = Field(default_factory=dict)
+    result_json: dict[str, Any] | None = None
 
     model_config = {"from_attributes": True}
 
@@ -121,6 +122,9 @@ class JobResponse(BaseModel):
 class LeaseRequest(BaseModel):
     worker_id: str
     mac_idle: bool = False
+    supported_job_types: list[str] | None = None
+    supported_model_levels: list[str] | None = None
+    supported_resources: list[str] | None = None
 
 
 class LeaseResponse(BaseModel):
