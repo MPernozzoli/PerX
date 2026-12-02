@@ -15,6 +15,8 @@ sinistro.
 
 ## Telefonia PerX per Chiari
 
+Il routing inbound riconosce anche il DID internazionale senza `+` inviato da LiveKit. Richiede il trunk firmato corrispondente e un’unica numerazione abilitata.
+
 Il backend abilita `chiamate_perx` anche per le configurazioni Chiari che conservano
 il vecchio valore disattivato. La migrazione 045 estende la numerazione con assegnazione
 utente e trunk LiveKit. L’uscita PSTN richiede un DID assegnato e un trunk outbound.

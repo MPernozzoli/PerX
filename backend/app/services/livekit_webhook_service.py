@@ -270,18 +270,20 @@ class LiveKitWebhookService:
         return {"status": "ringing", "event_id": event_id, "session_id": session.id, "call_id": call.id}
 
     async def _inbound_number(self, db: AsyncSession, sip: SIPParticipant) -> PhoneNumber | None:
-        did = self._normalize_optional(sip.trunk_phone_number)
-        if not did:
+        raw_did = (sip.trunk_phone_number or "").strip()
+        if not raw_did or not sip.trunk_id:
             return None
+        # LiveKit may send the DID as international digits without the '+'.
+        # Match both representations only against numbers on the signed trunk.
+        candidates = {self._normalize_optional(raw_did)}
+        if raw_did.isascii() and raw_did.isdigit() and not raw_did.startswith("0"):
+            candidates.add("+" + raw_did)
         statement = select(PhoneNumber).where(
-            PhoneNumber.e164 == did,
+            PhoneNumber.e164.in_(candidates),
+            PhoneNumber.inbound_livekit_trunk_id == sip.trunk_id,
             PhoneNumber.is_active == True,  # noqa: E712
             PhoneNumber.inbound_enabled == True,  # noqa: E712
         )
-        # A trunk is the tenant-routing authority. Do not select an arbitrary
-        # tenant if two tenants happen to register the same DID in PerX.
-        if sip.trunk_id:
-            statement = statement.where(PhoneNumber.inbound_livekit_trunk_id == sip.trunk_id)
         numbers = (await db.execute(statement.limit(2))).scalars().all()
         return numbers[0] if len(numbers) == 1 else None
 
