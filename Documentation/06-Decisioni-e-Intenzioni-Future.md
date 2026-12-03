@@ -1127,5 +1127,28 @@ registrava identità/kind del partecipante non-SIP, `disconnect_reason` e tipo d
 capire chi chiude (caller/carrier, LiveKit o client) alla prossima prova. Il ring path impiegava 1,3 s (handshake col pooler):
 il pool realtime viene riscaldato all'avvio. Il SIP restava `ringing` e non è mai passato a `active` prima dell'hangup.
 
+## 2026-12-03 — Chiari: nessuna mail di assegnazione, coda unica per Chrome, correzioni P0
+Decisioni dell'utente: (1) Chiari non ha una mail formale di assegnazione dell'incarico, a differenza
+dello studio precedente: non va prevista. La classificazione delle mail ha cinque classi (la classe
+`incarico` è stata tolta) e nessun lavoro crea una pratica da una mail; i nuovi incarichi arrivano dal
+rapporto SF e dall'import. (2) Via i dati sensibili da documentazione e codice committabile: mail, numero
+di telefono, riferimenti, numeri di compagnia e nomi degli assicurati sono sostituiti da valori di esempio
+(test e script inclusi). La storia git conserva ancora i vecchi valori e il repo è pubblico: la decisione D1
+resta aperta. (3) Procedere con il resto del piano.
+Intenzione, non ancora implementata: **coda unica per Chrome**. Qualunque richiesta all'estensione, da
+qualunque origine (Regia, agenti esterni, app, perito), entra in un'unica coda con priorità e riceve
+posizione e attesa stimata, così non esistono azioni parallele. Se il perito prende il controllo di Chrome,
+l'estensione si ferma al termine del passo, salva un checkpoint e riprende da lì quando lui rilascia.
+Progetto in [[Regia-Agenti-e-Tenant-Chiari]] §3.9.1, P2.6 e D6 (priorità e preemption, presa di controllo
+con pulsante o rilevata, tempo di una pausa dimenticata).
+Fatto oggi: P0.1 (token agente del worker, `require_perito` sulle decisioni del perito, revisioni superate
+non approvabili), P0.2 (campo `tenant_state_code`, migrazione `047`; questa voce supera quanto scritto nella
+voce del 2026-11-27 sul codice Chiari tenuto in `manual_state_code`), P1.6 (lease serializzato per studio) e
+la correzione del rinvio infinito delle risposte non valide del modello. L'elenco «Ancora aperto» della voce
+precedente sull'analisi vale quindi solo per P0.3, P0.4 e i punti sui token e sulla coda Chrome.
+Verifica: 144 test backend, build macOS Debug riuscita. Non verificato: migrazione `047` su un database
+reale, `pg_advisory_xact_lock` su PostgreSQL, worker in esecuzione contro il backend con il nuovo token.
+Ordine di rilascio: prima la `047`, poi il backend, poi l'import `--sync`.
+
 ---
 Ultimo aggiornamento: 2026-12-03

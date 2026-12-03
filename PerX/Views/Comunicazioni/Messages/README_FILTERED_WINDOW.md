@@ -80,7 +80,7 @@ La finestra si apre automaticamente cliccando sul pulsante "Visualizza elenco" n
 ```swift
 ChatDetailViewHelper.openHashtagWindow(
     hashtag: ChatHashtag(tag: "chiusi", filter: "utente"),
-    senderEmail: "m.pernozzoli@actsrl.it",
+    senderEmail: "utente@example.com",
     senderName: "Marco Pernozzoli"
 )
 ```

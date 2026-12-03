@@ -57,7 +57,7 @@ avvisa `POST /api/v1/emails/gmail/push` e lo scarico parte subito; altrimenti il
 ogni 90 secondi. Gli allegati fino a 15 MB finiscono nel bucket privato `perx-portal-uploads`
 (prefisso `gmail/`). Le mail già entrate senza file vengono riprese a gruppi di 20 a ogni ciclo.
 L’abbinamento alla pratica
-è in cascata: prima il riferimento `26-602322`, poi il numero sinistro compagnia, poi il nome
+è in cascata: prima il riferimento `26-123456`, poi il numero sinistro compagnia, poi il nome
 dell’assicurato. L’invio dall’app usa Gmail se la casella è collegata, con la firma della casella,
 altrimenti Resend. Il rinnovo del token sta sul server (`GOOGLE_OAUTH_CLIENT_ID` /
 `GOOGLE_OAUTH_CLIENT_SECRET`). Il Mac interroga il backend ogni 60 secondi.

@@ -29,7 +29,7 @@ Daemon Swift/Vapor 4.x che gira su un **Mac mini** (macOS 14.0+), storicamente p
 
 ## Convenzione ID utente
 
-`user_id = local-part dell'email` (es. `massimo.pernozzoli@dominio.it` → `massimo.pernozzoli`),
+`user_id = local-part dell'email` (es. `utente@dominio.it` → `massimo.pernozzoli`),
 usato in modo coerente da client PerX ed Email Worker. Il daemon storico contava gli utenti
 connessi tramite `POST /heartbeat` ogni 60s. Dal 2026-11-27 l’app Mac non invia più quel
 heartbeat: l’endpoint compat sul backend (`POST /api/v1/hub/heartbeat`) risponde senza

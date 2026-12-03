@@ -74,7 +74,7 @@ route e non va interpretata come copertura funzionale: test API/DB/auth restano 
 | Portale assicurati | `routes_portal.py`, `routes_portal_me.py` | Vedi [[Portal-Web-Assicurati]] |
 | CAT Dispatcher | `routes_cat_dispatcher.py` | Vedi [[CatDispatcher]] |
 | Videoperizia | `routes_videoperizia.py` | Vedi [[Videoperizia]]. Chiusa se il tenant non ha la capacità |
-| Regia | `routes_regia.py` | Profilo, stati, revisioni, questioni, regole, lavori con lease e scala L0–L4. Vedi [[Regia-Agenti-e-Tenant-Chiari]] |
+| Regia | `routes_regia.py`, `core/agent_access.py` | Profilo, stati, revisioni, questioni, regole, lavori con lease e scala L0–L4. Il worker usa un token agente (`POST /auth/agent-token`, 1 ora); approvare, rispondere alle Questioni, confermare regole e registrare l'IBAN firmato richiedono la sessione del perito. Il lease è serializzato per studio (`pg_advisory_xact_lock`). Il codice di stato del tenant sta in `claim_workflows.tenant_state_code` (migrazione `047`). Vedi [[Regia-Agenti-e-Tenant-Chiari]] |
 | Delega agente | `routes_agent_bridge.py` | Token breve su una sola pratica, lettura sintetica e apertura di questioni; nessuna approvazione o scrittura operativa |
 | Process jobs (Mac mini) | `routes_process_jobs.py` | Vedi [[04-Infrastruttura-e-Deploy]]. I job della Regia aggiungono fase, risorsa e livello |
 | Pianificazione | `routes_planning.py`, `routes_reporting.py`, `routes_routing.py`, `routes_rubrica.py` | Agenda, reportistica, instradamento, rubrica contatti |
