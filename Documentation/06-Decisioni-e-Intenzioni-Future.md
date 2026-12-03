@@ -1150,5 +1150,39 @@ Verifica: 144 test backend, build macOS Debug riuscita. Non verificato: migrazio
 reale, `pg_advisory_xact_lock` su PostgreSQL, worker in esecuzione contro il backend con il nuovo token.
 Ordine di rilascio: prima la `047`, poi il backend, poi l'import `--sync`.
 
+## 2026-12-03 — La Sala regia è una sezione della Dashboard, per tutti gli studi
+Decisione dell'utente: la Sala regia non deve essere una pagina a sé ma stare nella **Dashboard**, per
+**tutti i tenant**: la Dashboard serve proprio a questo. Quindi: via la voce «Sala regia» dalla barra
+laterale, via il vincolo `studio.salaRegia` (app) e la capacità `sala_regia` (backend,
+`tenant_capabilities.py`); le rotte `regia/*` non erano comunque vincolate da capacità. Uno studio senza
+lavori né Questioni vede uno stato vuoto. Nella Dashboard: agenti al lavoro, Questioni aperte,
+approvazioni e Per oggi; il dettaglio pratica si apre dalla pratica.
+Non ancora implementato: oggi `SalaRegiaView` è ancora una pagina separata (lavori + Questioni, polling
+15 s) visibile solo con `salaRegia`. Primo passo previsto: portare quei blocchi in `DashboardView`
+e togliere voce di sidebar e capacità. Aperto: dove vive il Kanban (D7 in [[Regia-Agenti-e-Tenant-Chiari]]).
+Piano aggiornato in §3.5, F6 e P3.3 dello stesso documento.
+
+### 2026-12-03 — Call log sincronizzato tra client, via i dati mock dalle viste chiamate
+Decisione: lo storico chiamate e i suggerimenti contatti vengono solo dal backend (`/communications/call-log`, `/communications/contacts`), tenant+utente aware, con delta sync e cache locale per utente (`SharedPush/CallLogSync.swift`). Tutti i seed/mock di `TelefonoCommunicationView`, `CommunicationDestinationResolver` e `CallListView` vengono rimossi. Aperto: contatti dalla rubrica CloudKit/Google non ancora fusi nei suggerimenti lato client; badge «perse non viste» è locale al device (non sincronizzato).
+
+## 2026-12-03 — Proattività con Apple Intelligence: documenti, perizia e chiusure in locale
+Intenzione dell'utente, avviata come lavoro a sé (prima versione): quando arriva un sinistro nuovo e i suoi
+documenti sono scaricati, un agente locale su Apple Intelligence (livello L1 della Regia, nessun dato fuori
+dal Mac) li legge, guarda le foto, li classifica con i tag dei file e procede fin dove può con la perizia:
+partite, massimali, beni e, quando ci sono basi solide (es. fattura dettagliata: prende voci e importi),
+componenti e importi. Fa anche le analisi peritali: nel fenomeno elettrico segna non indennizzabili le voci
+escluse dalla polizza, i danni conseguenziali, gli immateriali ecc. Sulle chiusure: quando arriva la mail con
+l'atto firmato lo verifica, ne legge e controlla l'IBAN e prepara la chiusura, da passare poi all'estensione
+(che si sistema dopo, coda unica per Chrome in §3.9.1).
+Vincoli: i sistemi di sicurezza della Regia restano (esiti `STIMA_DA_RIVEDERE` e `CHIUSURA_DA_RIVEDERE`,
+Questioni, approvazione solo del perito, importi mai ridotti dall'agente, IBAN di terzi al perito); ogni voce
+con fonte (documento e pagina) e confidenza; dove il modello non è sicuro non decide, apre una Questione.
+Stato: lavoro avviato in una sessione dedicata; i dettagli di ciò che è stato fatto vanno nelle note di
+[[Regia-Agenti-e-Tenant-Chiari]] e in [[AI-Locale-e-Cloud]] a lavoro concluso.
+
+## 2026-12-03 — Lato Mac: call log sincronizzato attivo, mock eliminati
+
+Implementato su macOS (`MacCallLogCoordinator`, `CallRealtimeStream`, `TelefonoCommunicationView`, `CommunicationDestinationResolver` senza seed, finestra in arrivo con chiusura se risponde un altro client). Aperto: `PerX per iPad` condivide la vista ma deve ancora chiamare `CallLogStore.shared.configure(...)` / `ContactSuggestionsClient.shared.configure(...)` con un adapter `CallLogHTTP` (finché non lo fa il registro iPad resta vuoto); il client SSE oggi è solo Mac.
+
 ---
 Ultimo aggiornamento: 2026-12-03

@@ -1,15 +1,27 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
+/// Vista Telefono condivisa (Mac + iPad): registro chiamate sincronizzato dal backend (`CallLogStore`),
+/// dialer e suggerimenti tenant/utente (`ContactSuggestionsClient`). Nessun dato locale/fittizio.
 struct TelefonoCommunicationView: View {
-    @State private var selectedFilter: CallFilter = .recenti
+    @ObservedObject private var store = CallLogStore.shared
+
+    @State private var selectedFilter: CallLogFilter = .recenti
     @State private var searchText = ""
     @State private var resolution = CommunicationResolution(selected: nil, candidates: [], isAmbiguous: false)
     @State private var callState: CommunicationCallState = .pending
     @State private var activeCall: CommunicationCallLogItem?
     @State private var activeLiveKitToken: CommunicationLiveKitToken?
     @State private var errorMessage: String?
-    @State private var recentCalls = TelefonoCommunicationView.seedCalls
     @State private var showKeypad = false
+    @State private var directory: [ContactSuggestionItem] = []
+    @State private var suggestionItems: [ContactSuggestionItem] = []
+    @State private var isLoadingSuggestions = false
+    @State private var suggestionsLoaded = false
     @FocusState private var searchFocused: Bool
 
     private var isTouchIdiom: Bool {
@@ -20,27 +32,28 @@ struct TelefonoCommunicationView: View {
         #endif
     }
 
-    private let resolver: CommunicationDestinationResolving
+    private let resolverOverride: CommunicationDestinationResolving?
     private let context: CommunicationContext
-    private let suggestions: [CommunicationContactSuggestion]
-    private let frequentContacts: [CommunicationContactSuggestion]
     private let myExtension: String?
     private let myExtensionEnabled: Bool
+    private let onOpenClaim: ((_ claimId: String?, _ reference: String?) -> Void)?
 
     init(
-        resolver: CommunicationDestinationResolving = CommunicationDestinationResolver(),
+        resolver: CommunicationDestinationResolving? = nil,
         context: CommunicationContext = CommunicationContext(tenantId: "default", claimId: nil, claimReference: nil, source: "telefono-ui"),
-        suggestions: [CommunicationContactSuggestion] = TelefonoCommunicationView.seedSuggestions,
-        frequentContacts: [CommunicationContactSuggestion] = TelefonoCommunicationView.seedFrequentContacts,
         myExtension: String? = nil,
-        myExtensionEnabled: Bool = true
+        myExtensionEnabled: Bool = true,
+        onOpenClaim: ((_ claimId: String?, _ reference: String?) -> Void)? = nil
     ) {
-        self.resolver = resolver
+        self.resolverOverride = resolver
         self.context = context
-        self.suggestions = suggestions
-        self.frequentContacts = frequentContacts
         self.myExtension = myExtension
         self.myExtensionEnabled = myExtensionEnabled
+        self.onOpenClaim = onOpenClaim
+    }
+
+    private var resolver: CommunicationDestinationResolving {
+        resolverOverride ?? CommunicationDestinationResolver(directory: directory, tenantId: context.tenantId)
     }
 
     var body: some View {
@@ -60,6 +73,9 @@ struct TelefonoCommunicationView: View {
         .onChange(of: searchText) { _, newValue in
             resolve(newValue)
         }
+        .onChange(of: directory) { _, _ in
+            if !searchText.isEmpty { resolve(searchText) }
+        }
         .onChange(of: callState) { _, newState in
             switch newState {
             case .ringing:
@@ -69,6 +85,16 @@ struct TelefonoCommunicationView: View {
             default:
                 break
             }
+        }
+        .onChange(of: selectedFilter) { _, newValue in
+            if newValue == .perse { store.markMissedSeen() }
+        }
+        .task(id: searchText) {
+            await loadSuggestions(for: searchText)
+        }
+        .onAppear {
+            store.requestSync()
+            if selectedFilter == .perse { store.markMissedSeen() }
         }
         .onDisappear {
             RingbackPlayer.shared.stop()
@@ -95,6 +121,7 @@ struct TelefonoCommunicationView: View {
                         sessionId: sid,
                         actionType: .end
                     )
+                    store.requestSync()
                 }
             }
         }
@@ -108,11 +135,31 @@ struct TelefonoCommunicationView: View {
         }
     }
 
+    // MARK: - Registro chiamate
+
+    /// Voci del registro; nella vista di una singola pratica restano solo quelle collegate.
+    private var scopedEntries: [CallLogEntry] {
+        guard let reference = context.claimReference, !reference.isEmpty else { return store.entries }
+        return store.entries.filter { CallLogPresentation.belongs($0, toClaimReference: reference) }
+    }
+
+    private var filteredCalls: [CallLogEntry] {
+        scopedEntries.filter { selectedFilter.matches($0) }
+    }
+
+    private var missedBadge: Int {
+        scopedEntries.isEmpty ? 0 : min(store.unseenMissedCount, 99)
+    }
+
     private var callList: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $selectedFilter) {
-                ForEach(CallFilter.allCases, id: \.self) { filter in
-                    Text(filter.rawValue).tag(filter)
+            Picker("Filtro chiamate", selection: $selectedFilter) {
+                ForEach(CallLogFilter.allCases) { filter in
+                    if filter == .perse, missedBadge > 0 {
+                        Text("Perse (\(missedBadge))").tag(filter)
+                    } else {
+                        Text(filter.rawValue).tag(filter)
+                    }
                 }
             }
             .labelsHidden()
@@ -120,19 +167,225 @@ struct TelefonoCommunicationView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
+            if store.lastError != nil, !store.entries.isEmpty {
+                offlineBanner
+            }
+
             Divider()
 
-            List(filteredCalls) { call in
-                callRow(call)
+            callListContent
+        }
+    }
+
+    private var offlineBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "icloud.slash")
+                .foregroundStyle(.orange)
+            Text("Offline: mostro le ultime chiamate salvate")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Riprova") { store.requestSync() }
+                .font(.caption)
+                .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.1))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var callListContent: some View {
+        if !store.hasLoadedOnce && store.entries.isEmpty {
+            if let error = store.lastError {
+                ContentUnavailableView {
+                    Label("Registro non disponibile", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Riprova") { store.requestSync() }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("Carico le chiamate...")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if filteredCalls.isEmpty {
+            ContentUnavailableView(
+                selectedFilter.emptyTitle,
+                systemImage: selectedFilter == .perse ? "phone.badge.checkmark" : "phone",
+                description: Text(selectedFilter == .recenti
+                    ? "Le chiamate ricevute e fatte da tutti i tuoi dispositivi appariranno qui."
+                    : "Nessuna voce corrisponde a questo filtro.")
+            )
+        } else {
+            List {
+                ForEach(filteredCalls) { call in
+                    callRow(call)
+                        .listRowSeparator(.visible)
+                }
+                if store.canLoadMore {
+                    HStack {
+                        Spacer()
+                        Button("Carica chiamate precedenti") {
+                            Task { await store.loadOlder() }
+                        }
+                        .buttonStyle(.borderless)
+                        Spacer()
+                    }
+                    .listRowSeparator(.hidden)
+                }
             }
             .listStyle(.plain)
-            .overlay {
-                if filteredCalls.isEmpty {
-                    ContentUnavailableView("Nessuna chiamata", systemImage: "phone", description: Text("Le chiamate appariranno qui"))
+            .refreshable { await store.sync() }
+        }
+    }
+
+    private func callRow(_ call: CallLogEntry) -> some View {
+        let tint = rowTint(call)
+        return HStack(spacing: 12) {
+            Image(systemName: callIcon(call))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 30, height: 30)
+                .background(tint.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(call.title)
+                        .font(.subheadline.weight(call.isMissed ? .bold : .semibold))
+                        .foregroundStyle(call.isMissed ? Color.red : Color.primary)
+                        .lineLimit(1)
+                    if call.isInternal {
+                        Text("PerX")
+                            .font(.system(size: 9, weight: .semibold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                Text(subtitle(for: call))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let reference = call.claimNumber ?? call.claimReference {
+                    claimBadge(reference: reference, status: call.claimStatus, insured: call.insuredName)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(timeLabel(call.startedAt ?? call.createdAt))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if call.isLive {
+                    Text(call.outcome == .active ? "In corso" : "Squilla")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else if let duration = CallLogPresentation.durationText(call.durationSeconds) {
+                    Text(duration)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            Button {
+                Task { await redial(call) }
+            } label: {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Color.accentColor)
+            .help("Richiama")
+            .disabled(call.redialValue == nil && !call.isInternal)
+            .accessibilityLabel("Richiama \(call.title)")
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { Task { await redial(call) } }
+        .contextMenu {
+            Button { Task { await redial(call) } } label: { Label("Richiama", systemImage: "phone") }
+                .disabled(call.redialValue == nil)
+            if let number = call.redialValue {
+                Button { copyToPasteboard(number) } label: { Label("Copia numero", systemImage: "doc.on.doc") }
+            }
+            if call.claimId != nil || call.claimReference != nil, onOpenClaim != nil {
+                Button { onOpenClaim?(call.claimId, call.claimNumber ?? call.claimReference) } label: {
+                    Label("Apri sinistro", systemImage: "folder")
                 }
             }
         }
+        .accessibilityElement(children: .combine)
     }
+
+    private func subtitle(for call: CallLogEntry) -> String {
+        var parts = [CallLogPresentation.outcomeLabel(call)]
+        if let number = call.counterpartNumber, !number.isEmpty,
+           call.counterpartName?.isEmpty == false, number != call.counterpartName {
+            parts.append(number)
+        }
+        return parts.joined(separator: " - ")
+    }
+
+    private func rowTint(_ call: CallLogEntry) -> Color {
+        switch call.outcome {
+        case .missed where call.direction == .inbound: return .red
+        case .failed, .rejected: return .orange
+        case .handledElsewhere: return .indigo
+        case .ringing, .active: return .green
+        default: return call.direction == .outbound ? Color.accentColor : .secondary
+        }
+    }
+
+    private func callIcon(_ call: CallLogEntry) -> String {
+        switch call.outcome {
+        case .handledElsewhere: return "person.crop.circle.badge.checkmark"
+        case .failed: return "phone.down"
+        case .rejected: return "phone.down.fill"
+        case .ringing, .active: return "phone.fill"
+        default:
+            if call.isMissed { return "phone.arrow.down.left" }
+            return call.direction == .inbound ? "phone.arrow.down.left" : "phone.arrow.up.right"
+        }
+    }
+
+    private func timeLabel(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if calendar.isDateInYesterday(date) { return "Ieri" }
+        if let days = calendar.dateComponents([.day], from: date, to: Date()).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return date.formatted(date: .numeric, time: .omitted)
+    }
+
+    private func claimBadge(reference: String, status: String?, insured: String?) -> some View {
+        let presentation = CommunicationClaimStatusPresentation(status: status)
+        return HStack(spacing: 4) {
+            Image(systemName: presentation.icon)
+            Text("Sinistro \(reference)")
+            if let insured, !insured.isEmpty {
+                Text("- \(insured)").foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(presentation.color)
+        .lineLimit(1)
+    }
+
+    // MARK: - Header
 
     @ViewBuilder
     private var myExtensionBanner: some View {
@@ -166,6 +419,7 @@ struct TelefonoCommunicationView: View {
                 Image(systemName: activeCall == nil ? "phone.circle.fill" : "phone.connection.fill")
                     .font(.system(size: 36))
                     .foregroundStyle(activeCall == nil ? Color.accentColor : .green)
+                    .symbolEffect(.pulse, isActive: callState == .ringing)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(activeCall?.displayName ?? "Pronto per chiamare")
@@ -177,13 +431,12 @@ struct TelefonoCommunicationView: View {
 
                 Spacer()
 
-                if let activeCall {
+                if let activeCall, activeCall.effectiveClaimId != nil, let onOpenClaim {
                     Button {
-                        openClaim(activeCall)
+                        onOpenClaim(activeCall.effectiveClaimId, activeCall.claimReference)
                     } label: {
                         Label("Apri sinistro", systemImage: "folder")
                     }
-                    .disabled(activeCall.effectiveClaimId == nil)
                 }
             }
 
@@ -199,6 +452,8 @@ struct TelefonoCommunicationView: View {
         }
         .padding()
     }
+
+    // MARK: - Dialer e contatti
 
     private var dialerAndContacts: some View {
         ScrollView {
@@ -219,14 +474,63 @@ struct TelefonoCommunicationView: View {
                     }
                 }
 
-                sectionTitle("Contatti suggeriti")
-                contactGrid(suggestions)
-
-                sectionTitle("Contatti frequenti")
-                contactGrid(frequentContacts)
+                suggestionSections
             }
             .padding(.horizontal)
             .padding(.bottom)
+        }
+    }
+
+    private var groupedSuggestions: [(ContactSection, [ContactSuggestionItem])] {
+        let order: [ContactSection] = [.recent, .team, .rubrica, .claim]
+        return order.compactMap { section in
+            let items = suggestionItems.filter { $0.section == section }
+            return items.isEmpty ? nil : (section, items)
+        }
+    }
+
+    @ViewBuilder
+    private var suggestionSections: some View {
+        if groupedSuggestions.isEmpty {
+            if isLoadingSuggestions && !suggestionsLoaded {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Carico i contatti...").font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+            } else {
+                ContentUnavailableView(
+                    searchText.isEmpty ? "Nessun contatto" : "Nessun risultato",
+                    systemImage: "person.crop.circle.badge.questionmark",
+                    description: Text(searchText.isEmpty
+                        ? "Recenti, colleghi, rubrica e pratiche assegnate compariranno qui."
+                        : "Nessun contatto corrisponde a \"\(searchText)\". Puoi comunque chiamare il numero digitato.")
+                )
+                .frame(maxWidth: .infinity)
+            }
+        } else {
+            ForEach(groupedSuggestions, id: \.0) { section, items in
+                sectionTitle(title(for: section), systemImage: symbol(for: section))
+                contactGrid(items)
+            }
+        }
+    }
+
+    private func title(for section: ContactSection) -> String {
+        switch section {
+        case .recent: return "Recenti"
+        case .team: return "Colleghi"
+        case .rubrica: return "Rubrica"
+        case .claim: return "Pratiche assegnate"
+        }
+    }
+
+    private func symbol(for section: ContactSection) -> String {
+        switch section {
+        case .recent: return "clock"
+        case .team: return "person.2"
+        case .rubrica: return "book.closed"
+        case .claim: return "folder"
         }
     }
 
@@ -234,7 +538,7 @@ struct TelefonoCommunicationView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Numero, interno, contatto, team o link", text: $searchText)
+            TextField("Numero, interno, contatto o link", text: $searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 #if os(macOS)
@@ -242,6 +546,10 @@ struct TelefonoCommunicationView: View {
                     Task { await callSelectedDestination() }
                 }
                 #endif
+
+            if isLoadingSuggestions {
+                ProgressView().controlSize(.small)
+            }
 
             if !searchText.isEmpty {
                 Button {
@@ -252,6 +560,7 @@ struct TelefonoCommunicationView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Cancella")
             }
 
             if !isTouchIdiom {
@@ -273,7 +582,7 @@ struct TelefonoCommunicationView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.regular)
-            .disabled(callableDestination == nil)
+            .disabled(callableDestination == nil || callState == .ringing)
             .keyboardShortcut(.return, modifiers: [.command])
         }
         .padding(.horizontal, 12)
@@ -304,30 +613,46 @@ struct TelefonoCommunicationView: View {
         }
     }
 
-    private func contactGrid(_ contacts: [CommunicationContactSuggestion]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
+    private func contactGrid(_ contacts: [ContactSuggestionItem]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
             ForEach(contacts) { contact in
-                Button {
-                    searchText = contact.rawDestination
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: icon(for: contact.destinationTypeHint ?? .externalPhone))
-                            .frame(width: 28)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(contact.displayName).font(.subheadline.bold())
-                            Text(contact.detail).font(.caption).foregroundStyle(.secondary)
-                            if let claimReference = contact.claimReference {
-                                Text("Sinistro \(claimReference)").font(.caption2).foregroundStyle(.blue)
+                HStack(spacing: 10) {
+                    Button {
+                        select(contact)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: icon(for: CallLogPresentation.destinationType(forHint: contact.destinationTypeHint)))
+                                .frame(width: 28)
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(contact.displayName).font(.subheadline.bold()).lineLimit(1)
+                                if !contact.detail.isEmpty {
+                                    Text(contact.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                if let claimReference = contact.claimReference {
+                                    Text("Sinistro \(claimReference)").font(.caption2).foregroundStyle(.blue)
+                                }
                             }
+                            Spacer(minLength: 0)
                         }
-                        Spacer()
+                        .contentShape(Rectangle())
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Task { await startCall(to: CallLogPresentation.destination(for: contact, tenantId: context.tenantId)) }
+                    } label: {
+                        Image(systemName: "phone.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Chiama \(contact.displayName)")
+                    .accessibilityLabel("Chiama \(contact.displayName)")
                 }
-                .buttonStyle(.plain)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
     }
@@ -359,60 +684,14 @@ struct TelefonoCommunicationView: View {
         .buttonStyle(.plain)
     }
 
-    private func callRow(_ call: CommunicationCallLogItem) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: callIcon(call))
-                .foregroundStyle(call.direction == .missed || call.state == .missed ? .red : .secondary)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(call.displayName).font(.subheadline.bold())
-                Text(call.subtitle).font(.caption).foregroundStyle(.secondary)
-                if let claimContext = call.effectiveClaimContext {
-                    claimBadge(claimContext)
-                    if let insuredName = claimContext.insuredName, !insuredName.isEmpty {
-                        Text(insuredName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if let claimReference = call.claimReference {
-                    Text("Sinistro \(claimReference)").font(.caption2).foregroundStyle(.blue)
-                }
+    private func sectionTitle(_ title: String, systemImage: String? = nil) -> some View {
+        HStack(spacing: 6) {
+            if let systemImage {
+                Image(systemName: systemImage).foregroundStyle(.secondary)
             }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(call.startedAt, style: .time).font(.caption)
-                Text(call.state.rawValue).font(.caption2).foregroundStyle(.secondary)
-            }
+            Text(title).font(.headline)
         }
-        .padding(.vertical, 4)
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .padding(.top, 4)
-    }
-
-    private func claimBadge(_ claimContext: CommunicationClaimContext) -> some View {
-        let presentation = CommunicationClaimStatusPresentation(status: claimContext.claimStatus)
-        return HStack(spacing: 4) {
-            Image(systemName: presentation.icon)
-            Text("Sinistro \(claimContext.displayReference)")
-        }
-        .font(.caption2)
-        .foregroundStyle(presentation.color)
-    }
-
-    private var filteredCalls: [CommunicationCallLogItem] {
-        switch selectedFilter {
-        case .recenti: return recentCalls
-        case .perse: return recentCalls.filter { $0.direction == .missed || $0.state == .missed }
-        case .uscita: return recentCalls.filter { $0.direction == .outbound }
-        case .ricevute: return recentCalls.filter { $0.direction == .inbound }
-        }
+        .padding(.top, 4)
     }
 
     private var callableDestination: CommunicationDestination? {
@@ -426,33 +705,112 @@ struct TelefonoCommunicationView: View {
         return "Inserisci una destinazione: PerX risolve automaticamente il trasporto"
     }
 
+    // MARK: - Azioni
+
     private func resolve(_ rawValue: String) {
-        resolution = resolver.resolve(destination: rawValue, context: context)
+        var result = resolver.resolve(destination: rawValue, context: context)
+        // Contatti della rubrica / pratiche trovati dal backend: hanno gia' il tipo di destinazione corretto.
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            var candidates = result.candidates
+            for item in suggestionItems.prefix(6) where item.section != .team {
+                let destination = CallLogPresentation.destination(for: item, tenantId: context.tenantId)
+                if !candidates.contains(where: { $0.rawValue == destination.rawValue && $0.destinationType == destination.destinationType }) {
+                    candidates.append(destination)
+                }
+            }
+            if candidates.count != result.candidates.count {
+                result = CommunicationResolution(
+                    selected: candidates.count == 1 ? candidates.first : nil,
+                    candidates: candidates,
+                    isAmbiguous: candidates.count > 1
+                )
+            }
+        }
+        resolution = result
+    }
+
+    /// Suggerimenti tenant/utente dal backend, con debounce mentre si digita.
+    private func loadSuggestions(for query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+        }
+        isLoadingSuggestions = true
+        let items = await ContactSuggestionsClient.shared.suggestions(matching: trimmed)
+        if Task.isCancelled { return }
+        suggestionItems = items
+        if trimmed.isEmpty { directory = items }
+        suggestionsLoaded = true
+        isLoadingSuggestions = false
+        if trimmed == searchText.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
+           resolution.selected == nil {
+            resolve(searchText)
+        }
+        // La directory dei colleghi serve al resolver anche mentre si cerca: caricala una volta.
+        if directory.isEmpty && !trimmed.isEmpty {
+            directory = await ContactSuggestionsClient.shared.suggestions(matching: "")
+        }
+    }
+
+    private func select(_ contact: ContactSuggestionItem) {
+        let destination = CallLogPresentation.destination(for: contact, tenantId: context.tenantId)
+        searchText = contact.rawDestination
+        // Il cambio di testo ricalcola le candidate: reimposta la scelta esplicita dopo.
+        DispatchQueue.main.async {
+            resolution = CommunicationResolution(selected: destination, candidates: [destination], isAmbiguous: false)
+        }
+    }
+
+    private func redial(_ call: CallLogEntry) async {
+        if let external = CallLogPresentation.externalDestination(for: call, tenantId: context.tenantId) {
+            await startCall(to: external)
+            return
+        }
+        if call.isInternal {
+            if directory.isEmpty {
+                directory = await ContactSuggestionsClient.shared.suggestions(matching: "")
+            }
+            if let match = CallLogPresentation.directoryMatch(for: call, in: directory) {
+                await startCall(to: CallLogPresentation.destination(for: match, tenantId: context.tenantId))
+                return
+            }
+        }
+        // Destinazione non determinabile con certezza: precompila il campo, sceglie l'utente.
+        if let value = call.redialValue { searchText = value }
+        errorMessage = "Non riesco a risalire al contatto interno: controlla il numero e premi Chiama."
     }
 
     private func callSelectedDestination() async {
         guard let destination = callableDestination else { return }
+        await startCall(to: destination)
+    }
+
+    private func startCall(to destination: CommunicationDestination) async {
+        guard callState != .ringing else { return }
+        var destination = destination
+        if destination.contextClaimId == nil { destination.contextClaimId = context.claimId }
         callState = .ringing
         do {
             let (call, response) = try await CommunicationStartService.shared.startCommunication(destination: destination, context: context)
-            await MainActor.run {
-                activeCall = call
-                callState = .active
-                recentCalls.insert(call, at: 0)
-                activeLiveKitToken = response?.livekitToken
-            }
+            activeCall = call
+            callState = .active
+            activeLiveKitToken = response?.livekitToken
+            store.requestSync()
         } catch {
-            await MainActor.run {
-                callState = .failed
-                errorMessage = error.localizedDescription
-            }
+            callState = .failed
+            errorMessage = error.localizedDescription
         }
     }
 
-    private func openClaim(_ call: CommunicationCallLogItem) {
-        // TODO: wire to existing claim navigation once the communication session
-        // carries a stable claim route for every target surface.
-        activeCall = call
+    private func copyToPasteboard(_ value: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #else
+        UIPasteboard.general.string = value
+        #endif
     }
 
     private func icon(for type: CommunicationDestinationType) -> String {
@@ -465,14 +823,6 @@ struct TelefonoCommunicationView: View {
         case .livekitRoom: return "video"
         case .externalGuestLink: return "link"
         case .crossTenantPerX: return "building.2"
-        }
-    }
-
-    private func callIcon(_ call: CommunicationCallLogItem) -> String {
-        switch call.direction {
-        case .inbound: return "phone.arrow.down.left"
-        case .outbound: return "phone.arrow.up.right"
-        case .missed: return "phone.down"
         }
     }
 }
@@ -527,33 +877,4 @@ private struct CommunicationClaimStatusPresentation {
             color = .blue
         }
     }
-}
-
-private enum CallFilter: String, CaseIterable {
-    case recenti = "Recenti"
-    case perse = "Perse"
-    case uscita = "In uscita"
-    case ricevute = "Ricevute"
-}
-
-private extension TelefonoCommunicationView {
-    static let seedSuggestions: [CommunicationContactSuggestion] = [
-        CommunicationContactSuggestion(id: "insured-1", displayName: "Mario Rossi", detail: "Assicurato - +39 333 1234567", rawDestination: "+393331234567", destinationTypeHint: .externalPhone, claimReference: "SX-2026-001"),
-        CommunicationContactSuggestion(id: "agency-1", displayName: "Agenzia Milano Centro", detail: "Agenzia - 02 555010", rawDestination: "02555010", destinationTypeHint: .externalPhone, claimReference: "SX-2026-014"),
-        CommunicationContactSuggestion(id: "guest-link-1", displayName: "Ospite videoperizia", detail: "Link room LiveKit ospite", rawDestination: "https://perx.app/guest/demo", destinationTypeHint: .externalGuestLink)
-    ]
-
-    static let seedFrequentContacts: [CommunicationContactSuggestion] = [
-        CommunicationContactSuggestion(id: "perito-perx", displayName: "Perito PerX", detail: "Interno 101 - perito@perx.it", rawDestination: "101", destinationTypeHint: .internalExtension),
-        CommunicationContactSuggestion(id: "admin-perx", displayName: "Admin PerX", detail: "Interno 102 - admin@perx.it", rawDestination: "102", destinationTypeHint: .internalExtension),
-        CommunicationContactSuggestion(id: "cat-perx", displayName: "CAT PerX", detail: "Interno 103 - cat@perx.it", rawDestination: "103", destinationTypeHint: .internalExtension),
-        CommunicationContactSuggestion(id: "team-periti", displayName: "Team periti", detail: "Routing interno", rawDestination: "team:periti", destinationTypeHint: .internalTeam),
-        CommunicationContactSuggestion(id: "queue-triage", displayName: "Coda triage", detail: "Coda PerX", rawDestination: "queue:triage", destinationTypeHint: .queue)
-    ]
-
-    static let seedCalls: [CommunicationCallLogItem] = [
-        CommunicationCallLogItem(displayName: "Mario Rossi", subtitle: "Provider telefonico", direction: .inbound, state: .completed, startedAt: Date().addingTimeInterval(-3600), durationSeconds: 180, destination: CommunicationDestination(destinationType: .externalPhone, transport: .telecomProvider, targetId: "+393331234567", displayName: "Mario Rossi", tenantId: "default", rawValue: "+393331234567"), claimReference: "SX-2026-001", claimId: "claim-1", claimContext: CommunicationClaimContext(claimId: "claim-1", claimReference: "SX-2026-001", claimNumber: "SX-2026-001", claimStatus: "SV012", insuredName: "Mario Rossi")),
-        CommunicationCallLogItem(displayName: "Perito PerX", subtitle: "Interno 101 - PerX", direction: .outbound, state: .completed, startedAt: Date().addingTimeInterval(-7200), durationSeconds: 96, destination: CommunicationDestination(destinationType: .internalExtension, transport: .livekit, targetId: "user-perito-perx", displayName: "Perito PerX", tenantId: "default", rawValue: "101")),
-        CommunicationCallLogItem(displayName: "Agenzia Milano Centro", subtitle: "Provider telefonico", direction: .missed, state: .missed, startedAt: Date().addingTimeInterval(-10800), destination: CommunicationDestination(destinationType: .externalPhone, transport: .telecomProvider, targetId: "02555010", displayName: "Agenzia Milano Centro", tenantId: "default", rawValue: "02555010"), claimReference: "SX-2026-014", claimId: "claim-14", claimContext: CommunicationClaimContext(claimId: "claim-14", claimReference: "SX-2026-014", claimNumber: "SX-2026-014", claimStatus: "SV020", insuredName: "Luigi Bianchi"))
-    ]
 }

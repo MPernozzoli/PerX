@@ -1,27 +1,35 @@
 import SwiftUI
 import AppKit
 
-/// Opens and manages the incoming-call floating window on macOS.
-/// Called by IncomingCallPoller when a new session is detected.
+/// Apre e gestisce la finestra flottante della chiamata in arrivo su macOS.
+/// Viene richiamata da `IncomingCallPoller` (poll + eventi SSE) quando compare una nuova sessione.
+/// Se un altro client risponde (o il chiamante riaggancia) la sessione sparisce da `/incoming`:
+/// il poller chiama `dismiss(sessionId:)` e la finestra si chiude da sola.
 @MainActor
 final class IncomingCallWindowManager {
     static let shared = IncomingCallWindowManager()
     static let windowIdentifier = "IncomingCall"
 
+    private var presentedSessionId: String?
+
     private init() {}
 
     func present(item: CommunicationIncomingCallItem) {
-        // Don't stack two incoming windows
+        // Non impilare due finestre di chiamata in arrivo
         guard !WindowManager.shared.isWindowOpen(identifier: Self.windowIdentifier) else { return }
+        presentedSessionId = item.sessionId
 
         let config = WindowConfiguration(
             identifier: Self.windowIdentifier,
             title: "Chiamata in arrivo",
-            minSize: CGSize(width: 280, height: 320),
-            defaultSize: CGSize(width: 300, height: 340),
-            isAlwaysOnTop: true,           // incoming always on top
+            minSize: CGSize(width: 300, height: 360),
+            defaultSize: CGSize(width: 320, height: 380),
+            isAlwaysOnTop: true,           // le chiamate in arrivo stanno sempre sopra
             styleMask: [.titled, .closable],
-            onClose: { RingbackPlayer.shared.stop() }
+            onClose: { [weak self] in
+                RingbackPlayer.shared.stop()
+                self?.presentedSessionId = nil
+            }
         )
 
         let content = IncomingCallWindowView(item: item) {
@@ -37,7 +45,14 @@ final class IncomingCallWindowManager {
     }
 
     func dismiss() {
+        presentedSessionId = nil
         WindowManager.shared.closeWindow(identifier: Self.windowIdentifier)
+    }
+
+    /// Chiude la finestra solo se mostra proprio questa sessione (es. risposta da un altro client).
+    func dismiss(sessionId: String) {
+        guard presentedSessionId == sessionId else { return }
+        dismiss()
     }
 
     private func positionTopRight() {
@@ -61,121 +76,162 @@ struct IncomingCallWindowView: View {
     let item: CommunicationIncomingCallItem
     let onDismiss: () -> Void
 
-    @State private var isAnswering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isBusy = false
     @State private var errorText: String?
+    @State private var pulse = false
+
+    private var isInternal: Bool {
+        switch item.destinationType {
+        case .some(.externalPhone): return false
+        case .some: return true
+        case .none: return item.transport == "livekit"
+        }
+    }
+
+    private var callerTitle: String {
+        let name = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Numero privato" : name
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Image(systemName: "phone.arrow.down.left.fill")
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+
+            ZStack {
+                Circle()
+                    .fill(Color.green.opacity(0.14))
+                    .frame(width: 96, height: 96)
+                    .scaleEffect(pulse ? 1.22 : 1.0)
+                    .opacity(pulse ? 0.0 : 1.0)
+                Circle()
+                    .fill(Color.green.opacity(0.18))
+                    .frame(width: 76, height: 76)
+                Image(systemName: isInternal ? "person.wave.2.fill" : "phone.fill")
+                    .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(.green)
-                Text("Chiamata in arrivo")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
+                    .symbolRenderingMode(.hierarchical)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .accessibilityHidden(true)
 
-            Divider()
-
-            // Caller info
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(Color.green.opacity(0.12))
-                        .frame(width: 64, height: 64)
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.green)
-                }
-                .padding(.top, 16)
-
-                Text(item.displayName ?? "Chiamata PerX")
-                    .font(.title3.bold())
+            VStack(spacing: 5) {
+                Text(callerTitle)
+                    .font(.title2.weight(.semibold))
                     .multilineTextAlignment(.center)
-
-                Text(item.transport == "livekit" ? "Interno PerX" : "Chiamata esterna")
-                    .font(.caption)
+                    .lineLimit(2)
+                Label(isInternal ? "Chiamata interna PerX" : "Chiamata telefonica",
+                      systemImage: isInternal ? "building.2" : "phone.arrow.down.left")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-
-                if let err = errorText {
-                    Text(err)
+                    .labelStyle(.titleAndIcon)
+                if item.claimId != nil {
+                    Label("Collegata a una pratica", systemImage: "folder")
                         .font(.caption)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.blue)
                 }
             }
-            .padding(.horizontal, 14)
+            .accessibilityElement(children: .combine)
 
-            Spacer(minLength: 12)
+            if let errorText {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 6)
+                    .transition(.opacity)
+            }
 
-            // Action buttons
-            VStack(spacing: 8) {
-                // TODO: pass claimId from session context when available
-                // Button("Rispondi e apri sinistro") { answer(openClaim: true) }
+            Spacer(minLength: 0)
 
-                Button {
-                    answer(openClaim: false)
-                } label: {
-                    Label("Rispondi", systemImage: "phone.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .disabled(isAnswering)
-
-                Button(role: .destructive) {
-                    RingbackPlayer.shared.stop()
-                    Task {
-                        _ = try? await CommunicationStartService.shared.performNotificationAction(
-                            sessionId: item.sessionId,
-                            actionType: .end
-                        )
-                    }
-                    onDismiss()
-                } label: {
+            HStack(spacing: 12) {
+                Button(role: .destructive, action: reject) {
                     Label("Rifiuta", systemImage: "phone.down.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(isAnswering)
+                .tint(.red)
+                .controlSize(.large)
+                .disabled(isBusy)
+                .keyboardShortcut(.cancelAction)
+
+                Button(action: answer) {
+                    HStack {
+                        if isBusy { ProgressView().controlSize(.small) }
+                        Label("Rispondi", systemImage: "phone.fill")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .controlSize(.large)
+                .disabled(isBusy)
+                .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 16)
         }
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.windowBackgroundColor))
-        .onAppear { RingbackPlayer.shared.start(incoming: true) }
+        .background(.regularMaterial)
+        .animation(.easeInOut(duration: 0.2), value: errorText)
+        .onAppear {
+            RingbackPlayer.shared.start(incoming: true)
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true }
+        }
     }
 
-    private func answer(openClaim: Bool) {
-        isAnswering = true
+    private func reject() {
+        RingbackPlayer.shared.stop()
+        let sessionId = item.sessionId
+        Task {
+            _ = try? await CommunicationStartService.shared.performNotificationAction(
+                sessionId: sessionId,
+                actionType: .end
+            )
+            CallLogStore.shared.requestSync()
+        }
+        onDismiss()
+    }
+
+    private func answer() {
+        isBusy = true
         errorText = nil
-        let actionType: CommunicationNotificationActionType = openClaim ? .answerAndOpenClaim : .answer
         Task {
             do {
                 let result = try await CommunicationStartService.shared.performNotificationAction(
                     sessionId: item.sessionId,
-                    actionType: actionType
+                    actionType: .answer
                 )
-                await MainActor.run {
-                    RingbackPlayer.shared.stop()
-                    onDismiss()
-                    if let token = result?.livekitToken {
-                        CallWindowManager.shared.openCallWindow(
-                            token: token,
-                            displayName: item.displayName ?? "Chiamata PerX"
-                        )
-                    }
+                RingbackPlayer.shared.stop()
+                onDismiss()
+                if let token = result?.livekitToken {
+                    CallWindowManager.shared.openCallWindow(
+                        token: token,
+                        displayName: item.displayName ?? "Chiamata PerX",
+                        isIncoming: true
+                    )
                 }
+                CallLogStore.shared.requestSync()
             } catch {
-                await MainActor.run {
-                    isAnswering = false
+                isBusy = false
+                if Self.isAlreadyHandled(error) {
+                    // Un altro client ha gia' risposto (o il chiamante ha riagganciato).
+                    errorText = "Chiamata gestita da un altro dispositivo"
+                    RingbackPlayer.shared.stop()
+                    CallLogStore.shared.requestSync()
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    onDismiss()
+                } else {
                     errorText = error.localizedDescription
                 }
             }
+        }
+    }
+
+    private static func isAlreadyHandled(_ error: Error) -> Bool {
+        switch error as? HubClientError {
+        case .notFound: return true
+        case .httpError(let code), .httpErrorDetail(let code, _): return code == 409 || code == 410
+        default: return false
         }
     }
 }

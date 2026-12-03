@@ -105,6 +105,17 @@ final class APIClient {
         try await request(path: path, method: "GET", body: Optional<EmptyBody>.none)
     }
 
+    /// GET che restituisce i byte grezzi (con refresh del token): serve ai DTO che usano
+    /// un proprio decoder (es. `CallLogCoding.makeDecoder()` del call log condiviso).
+    func getData(_ path: String) async throws -> Data {
+        do {
+            return try await rawData(path: path, method: "GET", body: Optional<EmptyBody>.none, authenticated: true)
+        } catch APIError.unauthorized {
+            try await refreshAccessToken()
+            return try await rawData(path: path, method: "GET", body: Optional<EmptyBody>.none, authenticated: true)
+        }
+    }
+
     func post<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
         try await request(path: path, method: "POST", body: body)
     }
@@ -142,6 +153,21 @@ final class APIClient {
         body: B?,
         authenticated: Bool
     ) async throws -> T {
+        let data = try await rawData(path: path, method: method, body: body, authenticated: authenticated)
+        if data.isEmpty, let empty = EmptyResponse() as? T { return empty }
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding(error)
+        }
+    }
+
+    private func rawData<B: Encodable>(
+        path: String,
+        method: String,
+        body: B?,
+        authenticated: Bool
+    ) async throws -> Data {
         guard let url = URL(string: baseURL + path) else { throw APIError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -172,11 +198,6 @@ final class APIClient {
             throw APIError.http(http.statusCode, text)
         }
 
-        if data.isEmpty, let empty = EmptyResponse() as? T { return empty }
-        do {
-            return try decoder.decode(T.self, from: data)
-        } catch {
-            throw APIError.decoding(error)
-        }
+        return data
     }
 }

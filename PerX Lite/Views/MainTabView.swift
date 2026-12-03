@@ -3,6 +3,8 @@ import SwiftUI
 struct MainTabView: View {
     @EnvironmentObject private var auth: AuthStore
     @State private var capabilities: [String: Bool] = [:]
+    @ObservedObject private var callSession = CallSessionShared.shared
+    @ObservedObject private var callLog = CallLogStore.shared
 
     private var showCalls: Bool { capabilities.isEmpty || capabilities["chiamate_perx"] == true }
     private var showSchedule: Bool { capabilities.isEmpty || capabilities["programmazione_rete"] == true }
@@ -16,6 +18,7 @@ struct MainTabView: View {
                     if showCalls {
                         CommunicationsView()
                             .tabItem { Label("Comunicazioni", systemImage: "phone.fill") }
+                            .badge(callLog.unseenMissedCount)
                     }
 
                     CalendarView()
@@ -46,6 +49,18 @@ struct MainTabView: View {
             if let payload: Payload = try? await APIClient.shared.get("/api/v1/regia/profilo") {
                 capabilities = payload.capabilities
             }
+        }
+        // Inizio/fine di una chiamata su questo dispositivo: allinea subito il registro condiviso.
+        .onChange(of: callSession.activeSessionId) { _, _ in
+            LiteCallLog.requestSync(followUp: true)
+        }
+        .alert("Chiamata PerX", isPresented: Binding(
+            get: { callSession.errorMessage != nil },
+            set: { if !$0 { callSession.dismissError() } }
+        )) {
+            Button("OK") { callSession.dismissError() }
+        } message: {
+            Text(callSession.errorMessage ?? "")
         }
     }
 }

@@ -61,15 +61,23 @@ private struct CommunicationLiveKitStage: View {
         .padding(28)
         .task {
             do {
-                try await room.connect(url: token.livekitUrl, token: token.token)
-                try? await room.localParticipant.setMicrophone(enabled: true)
-                connectionState = "In chiamata PerX"
+                try await room.connect(url: token.livekitUrl, token: token.token,
+                                       connectOptions: ConnectOptions(autoSubscribe: true))
+                guard try await room.localParticipant.setMicrophone(enabled: true) != nil else {
+                    connectionState = "Microfono non disponibile"
+                    await room.disconnect()
+                    return
+                }
                 // Wait for at least one remote participant to confirm the call is live,
                 // then watch for them leaving (other party hung up).
                 var hadRemote = false
-                while room.connectionState != .disconnected {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    let hasRemote = !room.remoteParticipants.isEmpty
+                while !Task.isCancelled, room.connectionState != .disconnected {
+                    let participants = room.remoteParticipants.values
+                    let hasRemote = !participants.isEmpty
+                    let hasConnectedRemote = participants.contains { participant in
+                        guard let status = participant.attributes["sip.callStatus"] else { return true }
+                        return status == "active" || status == "automation"
+                    }
                     if hasRemote { hadRemote = true }
                     if hadRemote && !hasRemote {
                         // Remote participant was present and just left → hang up our side
@@ -77,11 +85,16 @@ private struct CommunicationLiveKitStage: View {
                         onHangup()
                         return
                     }
+                    connectionState = hasConnectedRemote ? "In chiamata PerX" : "Connessione alla chiamata…"
+                    try await Task.sleep(for: .milliseconds(500))
                 }
                 // Room disconnected externally
-                onHangup()
+                if !Task.isCancelled { onHangup() }
+            } catch is CancellationError {
+                return
             } catch {
-                connectionState = "Connessione LiveKit non riuscita"
+                connectionState = "Connessione o microfono non disponibili"
+                await room.disconnect()
                 print("[Communication] LiveKit connect failed: \(error)")
             }
         }

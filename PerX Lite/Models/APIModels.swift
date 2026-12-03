@@ -164,6 +164,7 @@ struct CommunicationStartResponseDTO: Decodable {
     let session_id: String
     let call_id: String
     let state: String
+    let livekit_token: LiveKitTokenDTO?
 }
 
 struct LiveKitTokenDTO: Decodable {
@@ -174,10 +175,12 @@ struct LiveKitTokenDTO: Decodable {
     let session_id: String
     let call_id: String?
     let display_name: String?
+    let is_pstn: Bool?
 }
 
 struct CallSessionAction: Encodable {
     let action_type: String  // "answer" | "answer_and_open_claim" | "end" | "send_to_voicemail_ai_triage" | "open_claim_only"
+    let device_id: String? = CommunicationDeviceIdentity.current
 }
 
 struct CallHistoryDTO: Decodable, Identifiable, Hashable {

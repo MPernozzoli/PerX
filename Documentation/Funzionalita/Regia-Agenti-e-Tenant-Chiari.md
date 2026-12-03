@@ -236,6 +236,18 @@ usano API 27 vanno dietro `#available` con ripiego su Ollama o cloud.
 
 ### 3.5 Sala regia (l'interfaccia del supervisore)
 
+> [!NOTE] Scelta del 2026-12-03 — la Sala regia vive nella Dashboard, per tutti gli studi
+> Non è una pagina a sé nella barra laterale: è una sezione della **Dashboard**, che serve proprio a
+> questo (vedere a colpo d'occhio cosa richiede il perito), ed è disponibile a **ogni studio**, non
+> solo a Chiari. Conseguenze: la voce «Sala regia» della sidebar (`"sala-regia"` in `ContentView`) e
+> il vincolo `studio.salaRegia` / capacità `sala_regia` (`tenant_capabilities.py`) non servono più;
+> uno studio senza lavori né Questioni vede lo stato vuoto («nessun agente al lavoro»), non una
+> sezione nascosta. Le rotte `regia/*` non sono già vincolate da capacità: il vincolo era solo di
+> interfaccia. Nella Dashboard stanno agenti al lavoro, Questioni, approvazioni e Per oggi; il
+> dettaglio pratica si apre dalla pratica, mentre dove vive il Kanban resta da decidere (D7).
+> Stato: **non ancora implementato**; oggi esiste `SalaRegiaView` (lavori + Questioni aperte, polling
+> a 15 s) come pagina separata, visibile solo con `salaRegia`.
+
 Porta in PerX quello che oggi fa il cruscotto, con al centro gli agenti:
 
 - **Agenti al lavoro**: chi sta facendo cosa, su quale pratica, in quale fase, da quanto, con quale
@@ -436,6 +448,9 @@ e non diventa Questione solo perché Apple Intelligence o Ollama non hanno rispo
   e la quota di compiti risolti senza L3 è nota.
 
 ### F6 — Sala regia
+- **Nella Dashboard, per tutti gli studi** (scelta 2026-12-03, §3.5): niente pagina separata, niente
+  capacità `sala_regia`; sezione con stato vuoto per chi non ha lavori. Primo passo: portare lì i
+  blocchi di `SalaRegiaView` (lavori in corso, Questioni aperte) e togliere voce di sidebar e vincolo.
 - Agenti al lavoro, Questioni, approvazioni, Kanban, dettaglio pratica, Per oggi (§3.5).
 - Notifiche iPhone/Watch; risposta e approvazione da iPhone.
 - Regolario: «fai sempre così» → regola proposta → conferma.
@@ -600,6 +615,10 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* codice. *Dim.* M. *Dip.* P0.1 (stessa `set_state`); precede P1.3.
 
 **P0.3 — Login Supabase: provider e verifica del token**
+- *Nota (2026-12-03).* Il login Google **c'è già e funziona** su Mac e su Lite (conferma dell'utente):
+  P0.3 non lo costruisce né lo cambia per chi lo usa. È solo un irrigidimento della sicurezza lato
+  server (che cosa il backend accetta come token valido) e della velocità (niente chiamata a Supabase a
+  ogni richiesta). Il punto (a) resta un'azione dell'utente in console Supabase.
 - *Problema (verificato).* `get_current_user` e `google_session` legano l'utente alla sola mail del
   token (`email`, `personal_email`, `professional_email`), senza controllare che l'identità venga
   da Google né che la mail sia verificata. Se in Supabase il provider email/password è attivo,
@@ -861,6 +880,9 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
    (§7). *Codice. L.* Dip. P2.5 (corpus).
 3. **Sala regia completa (F6).** Agenti al lavoro, Questioni con prove e opzioni, approvazioni
    (solo con token perito, P0.1), Kanban, Per oggi, notifiche. *Codice. L.* Dip. P0.1, P2.1.
+   Dal 2026-12-03 vive **nella Dashboard e per tutti gli studi** (§3.5): il primo passo, piccolo e
+   indipendente dal resto, è spostare i blocchi di `SalaRegiaView` nella Dashboard e rimuovere voce di
+   sidebar e capacità `sala_regia`.
 4. **Estensione collegata (F7).** URL del backend configurabile e autenticazione con l'utente PerX,
    poi native messaging. *Codice. L.* Dip. P0.1.
 5. **MCP e agenti esterni (F8).** Server MCP remoto senza strumenti di approvazione; usa il token
@@ -902,9 +924,12 @@ produzione prima della chiusura di P0.1 e P0.2.**
   sempre la fine del passo (consigliato)? La presa di controllo basta rilevarla dall'input reale o
   serve sempre il pulsante «Prendo io Chrome» (consigliato: pulsante, con rilevamento come rete di
   sicurezza)? Dopo quanto una pausa dimenticata ti avvisa?
+- **D7 — Dove vive il Kanban.** La Sala regia entra nella Dashboard (§3.5), ma una lavagna a colonne
+  con gli stati del tenant è troppo grande per una sezione. Resta una vista dentro Sinistri (consigliato,
+  con il filtro «solo ciò che richiede il perito») o diventa un'apertura a schermo intero dalla Dashboard?
 
 Restano aperte, senza cambiare, le decisioni 8.1, 8.2, 8.3, 8.5 e 8.7. La 8.4 (progetto Google della
 posta) è di fatto risolta: il client OAuth è interno al Workspace Chiari.
 
 ---
-Ultimo aggiornamento: 2026-12-03 (scelte Chiari e coda Chrome; piano §10 del 2026-11-27)
+Ultimo aggiornamento: 2026-12-03 (scelte Chiari, coda Chrome e Sala regia nella Dashboard; piano §10 del 2026-11-27)

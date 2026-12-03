@@ -1,28 +1,24 @@
 import SwiftUI
 import Combine
 
-@MainActor
-final class CommunicationsViewModel: ObservableObject {
-    @Published var incoming: [IncomingCallDTO] = []
-    @Published var isLoading = false
-    @Published var errorMessage: String?
-
-    func load() async {
-        isLoading = true
-        errorMessage = nil
-        do {
-            let resp: IncomingCallListDTO = try await APIClient.shared.get("/api/v1/communications/incoming")
-            self.incoming = resp.items
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-        isLoading = false
-    }
-}
-
 struct CommunicationsView: View {
     @EnvironmentObject private var auth: AuthStore
-    @StateObject private var vm = CommunicationsViewModel()
+    @StateObject private var vm = CallListViewModel()
+    @ObservedObject private var store = CallLogStore.shared
+    @ObservedObject private var session = CallSessionShared.shared
+    @State private var now = Date()
+
+    private let clock = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
+    /// Chiamate in arrivo vive, dal registro condiviso (stessa fonte della lista Chiamate).
+    private var ringing: [CallLogEntry] {
+        CallLogPresentation.ringing(
+            store.entries,
+            activeSessionId: session.activeSessionId,
+            dismissed: vm.dismissed,
+            now: now
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -56,7 +52,19 @@ struct CommunicationsView: View {
                     NavigationLink {
                         CallListView()
                     } label: {
-                        Label("Chiamate", systemImage: "phone.fill")
+                        HStack {
+                            Label("Chiamate", systemImage: "phone.fill")
+                            Spacer()
+                            if store.unseenMissedCount > 0 {
+                                Text("\(store.unseenMissedCount)")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.red, in: Capsule())
+                                    .accessibilityLabel("\(store.unseenMissedCount) chiamate perse non viste")
+                            }
+                        }
                     }
                     NavigationLink {
                         EmailListView()
@@ -70,10 +78,20 @@ struct CommunicationsView: View {
                     }
                 }
 
-                if !vm.incoming.isEmpty {
+                if !ringing.isEmpty {
                     Section("Chiamate in arrivo") {
-                        ForEach(vm.incoming) { call in
-                            IncomingCallSummaryRow(call: call)
+                        ForEach(ringing) { call in
+                            IncomingCallRow(
+                                call: call,
+                                onAnswer: {
+                                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                                    Task { await vm.answer(sessionId: call.id) }
+                                },
+                                onReject: {
+                                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                    Task { await vm.reject(sessionId: call.id) }
+                                }
+                            )
                         }
                     }
                 }
@@ -81,43 +99,22 @@ struct CommunicationsView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("Comunicazioni")
             .refreshable {
-                await vm.load()
+                await store.sync()
                 await auth.refreshProfile()
             }
             .task {
-                await vm.load()
+                await store.sync()
                 await auth.refreshProfile()
             }
-            .alert("Errore", isPresented: .constant(vm.errorMessage != nil), actions: {
+            .onReceive(clock) { now = $0 }
+            .alert("Errore", isPresented: Binding(
+                get: { vm.errorMessage != nil },
+                set: { if !$0 { vm.errorMessage = nil } }
+            ), actions: {
                 Button("OK") { vm.errorMessage = nil }
             }, message: {
                 Text(vm.errorMessage ?? "")
             })
-            .onReceive(NotificationCenter.default.publisher(for: .perxRealtimeIncomingCall)) { _ in
-                Task { await vm.load() }
-            }
-        }
-    }
-}
-
-private struct IncomingCallSummaryRow: View {
-    let call: IncomingCallDTO
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "phone.arrow.down.left.fill")
-                .foregroundStyle(.green)
-                .font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(call.display_name ?? "Sconosciuto").font(.headline)
-                Text("\(call.transport.capitalized) · \(call.state)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(call.created_at, style: .time)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 }

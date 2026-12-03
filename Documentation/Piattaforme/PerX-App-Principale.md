@@ -1,6 +1,6 @@
 ---
 tags: [perx, piattaforma, ios, macos]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # PerX — App principale (macOS / iPad)
@@ -43,12 +43,17 @@ logica di base con `PerXCore/` (~17 file, moduli riutilizzabili).
 check verso `/health`, ogni 5 minuti. `HubModeService` non fa un secondo polling: legge
 `isHubReachable`. `CurrentUserService` espone email/username correnti. Perdere il focus
 della finestra non ferma posta, WhatsApp e sync cartelle: quella pausa scatta solo a sleep
-e wake del Mac. La sidebar principale (`ContentView`) è un pannello affiancato alla pagina scelta:
-in memoria c’è solo quella pagina, non la lista sinistri sotto le altre sezioni.
-`NavigationSplitView` all’avvio terminava il processo (`EXC_BAD_ACCESS` nel body).
-Il calcolo dei task non blocca il disegno: fetch e conteggi stanno su un contesto
-Core Data di background, la scansione file è staccata, e `UIActivity` mostra
-ingranaggio e scheletro finché il risultato non è pronto.
+e wake del Mac. La sidebar principale (`ContentView`) usa il contenitore macOS nativo
+`NavigationView`: resta ridimensionabile, risponde ai comandi di sistema e mantiene in memoria
+solo la pagina selezionata, non la lista sinistri sotto le altre sezioni.
+`NavigationSplitView` non viene usato perché all’avvio terminava il processo (`EXC_BAD_ACCESS` nel body).
+La Dashboard usa conteggi Core Data in background e calcola gli slot dei task giornalieri
+su una copia dei dati di pianificazione. Gli aggiornamenti della Dashboard seguono il ciclo
+di vita della vista. La ripianificazione settimanale pubblica e salva gli orari in blocco.
+Solo il dettaglio di una revoca cerca i relativi sinistri. Sinistri applica
+il filtro dell'account dal primo fetch e riusa il risultato di filtro e ordinamento nel rendering
+della lista. La pulizia della cartella Claims parte una volta per avvio su un task di background.
+`UIActivity` continua a segnalare la rigenerazione dei task.
 Dettaglio della decisione → [[06-Decisioni-e-Intenzioni-Future]].
 
 ## Local Agent (XPC)
@@ -63,6 +68,13 @@ Ollama; l'app compila solo il client (`XPCPerXLocalAgentClient`). Dettaglio comp
 
 `Services/Windows/` gestisce finestre multiple su macOS, incluse finestre flottanti (es. finestra
 di chiamata durante la videoperizia).
+
+### Chiamate su macOS (2026-12-03)
+
+Vista Telefono e finestra di chiamata in arrivo senza dati di esempio: registro e contatti arrivano dal
+backend tramite `CallLogStore` / `ContactSuggestionsClient`, collegati ad account e tenant da
+`PerX/Services/Communication/MacCallLogCoordinator.swift` (avviato in `PerXApp.init`; sync su avvio, app
+attiva, rete, SSE `call_log_changed`/`call_ended`/`incoming_call`). Dettagli → [[Comunicazioni]].
 
 ## Distribuzione
 
@@ -98,4 +110,4 @@ Nomi delle versioni: `PerX v2`, `PerX v3`… e non quelli proposti da Xcode («P
 Se lo store non si apre, `Persistence.swift` lo sposta in un file di backup invece di cancellarlo.
 
 ---
-Ultimo aggiornamento: 2026-11-27
+Ultimo aggiornamento: 2026-12-02

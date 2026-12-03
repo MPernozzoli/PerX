@@ -12,6 +12,7 @@ import LiveKit
 struct CallFloatingWindowView: View {
     let token: CommunicationLiveKitToken
     let displayName: String
+    let isIncoming: Bool
     /// Called when the user taps Termina or call ends — close the host window.
     var onClose: (() -> Void)?
 
@@ -25,15 +26,12 @@ struct CallFloatingWindowView: View {
             callBody
         }
         .background(Color(.windowBackgroundColor))
-        .onAppear { vm.connect(token: token) }
+        .onAppear { vm.connect(token: token, isIncoming: isIncoming) }
         .onDisappear { vm.hangup() }
-        .onChange(of: vm.phase) { _, phase in
-            if phase == .ended || phase == .failed {
-                Task {
-                    try? await Task.sleep(nanoseconds: 5_000_000_000)
-                    await MainActor.run { onClose?() }
-                }
-            }
+        .task(id: vm.phase) {
+            guard vm.phase == .ended || vm.phase == .failed else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            onClose?()
         }
     }
 
@@ -244,7 +242,7 @@ final class CallFloatingViewModel: ObservableObject {
     private var startDate: Date?
     private var timer: Timer?
 
-    func connect(token: CommunicationLiveKitToken) {
+    func connect(token: CommunicationLiveKitToken, isIncoming: Bool) {
         sessionId = token.sessionId
         RingbackPlayer.shared.stop()
         #if canImport(LiveKit)
@@ -252,19 +250,55 @@ final class CallFloatingViewModel: ObservableObject {
         self.room = r
         Task {
             do {
-                try await r.connect(url: token.livekitUrl, token: token.token)
-                try? await r.localParticipant.setMicrophone(enabled: true)
-                await MainActor.run {
-                    self.phase = .ringing
-                    self.statusText = "In chiamata..."
-                    RingbackPlayer.shared.start(incoming: false)
+                guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                    await self.failSetup(
+                        "Consenti il microfono in Impostazioni di Sistema",
+                        room: r
+                    )
+                    return
                 }
-                // Wait for a remote participant to join (callee answers)
-                // Poll up to 90 s before giving up
-                let deadline = Date().addingTimeInterval(90)
-                while Date() < deadline {
+                guard self.room === r else { return }
+                try await r.connect(url: token.livekitUrl, token: token.token, connectOptions: ConnectOptions(autoSubscribe: true))
+                guard self.room === r else {
+                    await r.disconnect()
+                    return
+                }
+                do {
+                    guard try await r.localParticipant.setMicrophone(enabled: true) != nil else {
+                        await self.failSetup("Microfono non disponibile per la chiamata", room: r)
+                        return
+                    }
+                } catch {
+                    await self.failSetup("Impossibile attivare il microfono", room: r)
+                    return
+                }
+                await MainActor.run {
+                    self.phase = isIncoming ? .connecting : .ringing
+                    self.statusText = isIncoming ? "Connessione alla chiamata…" : "In chiamata..."
+                    if !isIncoming { RingbackPlayer.shared.start(incoming: false) }
+                }
+                // A SIP participant joins while the telephone is still ringing.
+                // Only its LiveKit `sip.callStatus` confirms the PSTN side has
+                // answered; ordinary internal LiveKit calls keep the old
+                // "any remote participant" behavior.
+                // A SIP caller is already a room participant while the PSTN
+                // INVITE is ringing. LiveKit marks it active only after this
+                // client publishes/subscribes to audio. Do not locally time
+                // out a valid inbound SIP transaction before that signal.
+                let deadline: Date? = token.isPSTN == true && isIncoming
+                    ? nil
+                    : Date().addingTimeInterval(90)
+                var sawRemoteParticipant = false
+                while !Task.isCancelled, r.connectionState != .disconnected {
                     try await Task.sleep(nanoseconds: 500_000_000)
-                    if !r.remoteParticipants.isEmpty {
+                    guard self.room === r else { return }
+                    let hasRemoteParticipant = !r.remoteParticipants.isEmpty
+                    if hasRemoteParticipant { sawRemoteParticipant = true }
+                    if sawRemoteParticipant && !hasRemoteParticipant {
+                        self.hangup()
+                        return
+                    }
+                    if hasAnsweredRemoteParticipant(in: r) {
                         await MainActor.run {
                             RingbackPlayer.shared.stop()
                             self.phase = .active
@@ -274,29 +308,19 @@ final class CallFloatingViewModel: ObservableObject {
                         }
                         return
                     }
-                    // If room disconnected, bail
-                    if r.connectionState == .disconnected {
-                        await MainActor.run {
-                            RingbackPlayer.shared.stop()
-                            self.phase = .ended
-                            self.statusText = "Chiamata terminata"
-                        }
+                    if let deadline, Date() >= deadline {
+                        await self.failSetup(
+                            isIncoming ? "La chiamata non si è connessa" : "Nessuna risposta",
+                            room: r
+                        )
                         return
                     }
                 }
-                // Timeout — no answer
-                await MainActor.run {
-                    RingbackPlayer.shared.stop()
-                    self.phase = .failed
-                    self.statusText = "Nessuna risposta"
+                if !Task.isCancelled {
+                    self.hangup()
                 }
-                await r.disconnect()
             } catch {
-                await MainActor.run {
-                    RingbackPlayer.shared.stop()
-                    self.phase = .failed
-                    self.statusText = "Connessione non riuscita"
-                }
+                await self.failSetup("Connessione non riuscita", room: r)
             }
         }
         #else
@@ -307,22 +331,41 @@ final class CallFloatingViewModel: ObservableObject {
 
     func hangup() {
         #if canImport(LiveKit)
-        Task { await room?.disconnect() }
+        let closingRoom = room
         room = nil
+        Task { await closingRoom?.disconnect() }
         #endif
         stopTimer()
         RingbackPlayer.shared.stop()
         phase = .ended
         statusText = "Chiamata terminata"
+        endSessionOnBackend()
+    }
+
+    #if canImport(LiveKit)
+    private func failSetup(_ message: String, room: Room) async {
+        guard self.room === room else { return }
+        self.room = nil
+        await room.disconnect()
+        stopTimer()
+        RingbackPlayer.shared.stop()
+        phase = .failed
+        statusText = message
+        endSessionOnBackend()
+    }
+    #endif
+
+    private func endSessionOnBackend() {
+        guard let sid = sessionId else { return }
+        sessionId = nil
         // Notify backend so the session moves to "ended" and disappears from
-        // incoming polls on other devices (prevents ghost ringing after hangup)
-        if let sid = sessionId {
-            Task {
-                _ = try? await CommunicationStartService.shared.performNotificationAction(
-                    sessionId: sid,
-                    actionType: .end
-                )
-            }
+        // incoming polls on other devices. In PSTN this also removes the SIP
+        // participant, rather than leaving DIDWW to terminate a stale INVITE.
+        Task {
+            _ = try? await CommunicationStartService.shared.performNotificationAction(
+                sessionId: sid,
+                actionType: .end
+            )
         }
     }
 
@@ -365,5 +408,19 @@ final class CallFloatingViewModel: ObservableObject {
         }
         #endif
     }
+
+    #if canImport(LiveKit)
+    private func hasAnsweredRemoteParticipant(in room: Room) -> Bool {
+        let participants = Array(room.remoteParticipants.values)
+        let sipParticipants = participants.filter { $0.attributes["sip.callStatus"] != nil }
+        if sipParticipants.isEmpty {
+            return !participants.isEmpty
+        }
+        return sipParticipants.contains {
+            let status = $0.attributes["sip.callStatus"]
+            return status == "active" || status == "automation"
+        }
+    }
+    #endif
 }
 #endif
