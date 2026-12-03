@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bell, Check, CheckCircle2, Clock3, FileText, FolderOpen, LockKeyhole, Mail, MapPin, Phone, Sparkles } from "lucide-react";
 import { InspectionAvailabilityGrid, type InspectionDay } from "../../../portal-web/components/inspection-availability-grid";
 import { demoClaim, type MarketingCopy } from "@/i18n/marketing";
@@ -29,6 +29,8 @@ const days: InspectionDay[] = ["2026-12-15", "2026-12-16", "2026-12-17"].map((da
 export function JourneyBoard({ copy }: { copy: MarketingCopy }) {
   const locale = copy.language === "IT" ? "it" : "en";
   const t = language[locale];
+  const journeyRef = useRef<HTMLElement>(null);
+  const [scrollRequest, setScrollRequest] = useState(0);
   const [step, setStep] = useState(0);
   const [furthest, setFurthest] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -74,11 +76,16 @@ export function JourneyBoard({ copy }: { copy: MarketingCopy }) {
     { day: 2, time: "09:11", actor: "Elettra", role: "Office assistant", title: "Task and analysis prepared", detail: "Email linked to the claim: flagged €600 of excluded well cleaning and suggested a phone call." },
     { day: 2, time: "09:32", actor: "Giulia Conti", role: "Adjuster · call", title: "Call to the agency", detail: "Called the agency and explained the difference. They understood and will arrange for the agreement to be signed today." },
   ];
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    journeyRef.current?.scrollIntoView({ behavior: reducedMotion ? "instant" : "smooth", block: "start" });
+  }, [scrollRequest]);
   const go = (n: number) => { setStep(n); setFurthest((old) => Math.max(old, n)); };
   const reset = () => { setStep(0); setFurthest(0); setSelected([]); setAccepted(false); setTab(2); setPolicyOpen(false); setCallEnded(false); setDiary(false); setVerified(false); };
   const disabled = (step === 0 && !selected.length) || (step === 1 && !accepted) || (step === 6 && !callEnded);
 
-  return <section className="demo-journey" aria-label={t.demo}>
+  return <section ref={journeyRef} className="demo-journey" aria-label={t.demo}>
     <div className="demo-intro"><span>{t.demo}</span><p>{t.disclaimer}</p></div>
     <nav className="demo-progress" aria-label={t.label}>{t.phases.map((phase, index) => <button key={phase} type="button" disabled={index > furthest} aria-current={index === step ? "step" : undefined} onClick={() => go(index)}><span>{index < step ? <Check size={13} /> : String(index + 1).padStart(2, "0")}</span>{phase}</button>)}</nav>
     <div className="demo-stage"><aside className="demo-story" aria-live="polite"><p className="demo-kicker">{t.actors[step]}</p><h2>{t.titles[step]}</h2><p>{t.descriptions[step]}</p><div className="demo-explanation"><div><Sparkles size={15} aria-hidden="true" /><b>{t.insight}</b></div><p>{t.notes[step]}</p></div></aside>
@@ -92,7 +99,7 @@ export function JourneyBoard({ copy }: { copy: MarketingCopy }) {
         {step === 6 && !diary && <div className="mac-window"><AppBar title={t.phone}/><div className="native-phone-desktop"><div className="native-phone-sidebar"><h3>{t.phone}</h3><p><Phone size={15}/> <b>{t.agency}</b></p><small>{demoClaim.reference}</small></div><div className="native-call-panel"><div className="native-call-avatar"><Phone size={24}/></div><h3>{t.agency}</h3><p>{callEnded ? t.ended : t.callStatus}</p><div className="native-call-context"><FolderOpen size={16}/><span><b>{t.context} {demoClaim.reference}</b><small>{demoClaim.person}</small></span></div>{!callEnded && <button type="button" className="native-end" onClick={() => setCallEnded(true)}><Phone size={16}/> {t.endCall}</button>}</div></div></div>}
         {step === 6 && diary && <div className="mac-window"><AppBar title={locale === "it" ? "Diario del sinistro" : "Claim diary"}/><div className="mac-content diary-content"><div className="diary-heading"><div><p>{demoClaim.reference} · {demoClaim.person}</p><h3>{locale === "it" ? "Diario del sinistro" : "Claim diary"}</h3></div><span>{diaryEvents.length} {locale === "it" ? "eventi" : "events"}</span></div><ol className="diary-timeline">{diaryEvents.map((entry) => <li className="diary-event" key={`${entry.actor}-${entry.title}`}><span className="diary-marker" aria-hidden="true">{entry.actor === "Elettra" ? "⚡" : entry.actor === "Sparky" ? "✦" : "●"}</span><div className="diary-event-content"><div className="diary-meta"><span><b>{entry.actor}</b> · {entry.role}</span><time dateTime={`${diaryDate(entry.day)}T${entry.time}`}>{formatDay(diaryDate(entry.day))} · {entry.time}</time></div><h4>{entry.title}</h4><p>{entry.detail}</p></div></li>)}</ol></div></div>}
         {step === 7 && <div className="mac-window"><AppBar title={`${demoClaim.reference} · ${t.act}`}/><div className="native-act"><div className="act-status"><FileText size={18}/><span>{t.actSent}</span><Check size={15}/></div><article className="native-email"><div className="native-email-person"><span>M</span><div><b>{t.from}</b><p>{t.sender}</p></div></div><h3>{t.signed}</h3><p>{locale === "it" ? "Buongiorno, allego la quietanza sottoscritta. Grazie." : "Hello, please find the signed settlement attached. Thank you."}</p><p>📎 atto-firmato.pdf</p></article><div className="native-verify"><b>{t.verify}</b><div><span>{t.financial}</span></div><p role="status"><CheckCircle2 size={14}/> {t.match} · {locale === "it" ? "Pronta per la chiusura a sistema" : "Ready for system closure"}</p></div></div></div>}
-      </div><div className="demo-controls"><div><span className="demo-control-label">{t.action}</span><p>{step === 0 && !selected.length ? t.choose : step === 0 && selected.length > 1 ? t.prep : step === 1 && !accepted ? t.locked : step === 6 && !callEnded ? t.callNext : step === 7 && verified ? t.finish : step === 3 ? (locale === "it" ? "Esplora le schede navigabili della perizia." : "Explore the assessment tabs.") : t.phases[step]}</p></div><div>{step > 0 && <button type="button" className="demo-back" onClick={() => go(step - 1)}><ArrowLeft size={15}/>{t.back}</button>}<button type="button" className="demo-primary" disabled={disabled} onClick={() => step === 7 ? reset() : step === 6 && !diary ? setDiary(true) : go(step + 1)}>{step === 6 && !diary ? (locale === "it" ? "Apri diario" : "Open diary") : t.next[step]}<ArrowRight size={16}/></button></div></div></div>
+      </div><div className="demo-controls"><div><span className="demo-control-label">{t.action}</span><p>{step === 0 && !selected.length ? t.choose : step === 0 && selected.length > 1 ? t.prep : step === 1 && !accepted ? t.locked : step === 6 && !callEnded ? t.callNext : step === 7 && verified ? t.finish : step === 3 ? (locale === "it" ? "Esplora le schede navigabili della perizia." : "Explore the assessment tabs.") : t.phases[step]}</p></div><div>{step > 0 && <button type="button" className="demo-back" onClick={() => go(step - 1)}><ArrowLeft size={15}/>{t.back}</button>}<button type="button" className="demo-primary" disabled={disabled} onClick={() => { if (step === 7) reset(); else if (step === 6 && !diary) setDiary(true); else go(step + 1); setScrollRequest((request) => request + 1); }}>{step === 6 && !diary ? (locale === "it" ? "Apri diario" : "Open diary") : t.next[step]}<ArrowRight size={16}/></button></div></div></div>
     </div>
   </section>;
 }

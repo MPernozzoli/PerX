@@ -63,6 +63,7 @@ lingua del browser per gli accessi privi di prefisso.
   scomposizione della stima e controlli dell'agente, invio atto prima della mail dell'agenzia,
   task con analisi, chiamata e ricezione dell'atto firmato. Le automazioni e i controlli in demo
   sono scenari illustrativi e non dimostrano l'effettiva disponibilità delle funzioni operative.
+- Il comando per avanzare nella demo riporta alla testa del percorso con scorrimento morbido, disattivato con la preferenza di movimento ridotto.
 - Il diario demo mostra eventi, autori umani e assistenti (Elettra per comunicazioni e coordinamento, Sparky per la perizia); le date sono calcolate rispetto alla prima fascia scelta, inclusa la data del sopralluogo.
 - Il prospetto di liquidazione nella scheda Elaborato Calcoli mostra barre proporzionali per richiesto, differenza esclusa, accertato, franchigia e liquidabile, in IT/EN.
 - L'introduzione del percorso passa direttamente dal titolo e dalla premessa alla demo, senza un

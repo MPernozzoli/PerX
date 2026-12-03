@@ -159,7 +159,7 @@
 }
 
 /* Interactive claim: portal styles follow the real portal's availability grid. */
-.demo-journey { max-width: 1280px; margin: 3rem auto 0; padding: 0 2.5rem; }
+.demo-journey { scroll-margin-top: 6rem; max-width: 1280px; margin: 3rem auto 0; padding: 0 2.5rem; }
 .demo-intro { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; border-bottom: 1px solid #d5dfe2; padding-bottom: 1rem; }
 .demo-intro span, .demo-kicker { color: #b75534; font-size: .68rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
 .demo-intro p { font-size: .75rem; color: #697982; }
