@@ -40,7 +40,7 @@ lingua del browser per gli accessi privi di prefisso.
 - Home rivista il 2026-12-03 per la presentazione Vercel X: anteprima della pratica cliccabile,
   contesto condiviso fra i soggetti, problema operativo, dossier/comunicazioni/territorio, ruolo
   di supporto dell'IA e supervisione del perito, invito alla simulazione e contatto. Testi IT/EN;
-  l'anteprima non mostra una percentuale di avanzamento inventata.
+  l'anteprima non mostra una percentuale di avanzamento inventata. La home evita etichette ripetitive sui dati dimostrativi; la distinzione tra simulazione e flusso previsto resta nel percorso.
 - **Percorso:** `/it/come-funziona` e `/en/how-it-works`; simulazione interattiva della pratica
   fittizia `26-123456`, fenomeno elettrico su pompa sommersa: analisi iniziale e invito al
   portale → scelta fascia → giornata CAT con data/fascia coerenti → perizia assistita e bignami

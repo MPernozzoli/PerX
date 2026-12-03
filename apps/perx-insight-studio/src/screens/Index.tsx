@@ -37,7 +37,6 @@ const homeContent = {
     journeyTitle: "Segui un sinistro, passo dopo passo.",
     journeyBody: "Un danno da fenomeno elettrico, una pompa sommersa, una pratica da portare avanti. Scegli l’appuntamento e scopri come si collegano sopralluogo, perizia, comunicazioni e atto.",
     journeyCta: "Inizia il percorso interattivo",
-    journeyNote: "Scenario illustrativo con dati di esempio. Alcuni passaggi mostrano il flusso previsto.",
   },
   en: {
     eyebrow: "THE OPERATING PLATFORM FOR CLAIMS PROFESSIONALS",
@@ -69,7 +68,6 @@ const homeContent = {
     journeyTitle: "Follow one claim, step by step.",
     journeyBody: "An electrical incident, a submersible pump, a claim to move forward. Choose the appointment and see how inspection, assessment, communications and agreement connect.",
     journeyCta: "Start the interactive journey",
-    journeyNote: "Illustrative scenario with example data. Some steps show the intended workflow.",
   },
 } as const;
 
@@ -110,7 +108,7 @@ export default function Index({ locale }: { locale: Locale }) {
 
         <section className="mx-auto grid max-w-7xl gap-12 px-6 py-20 md:px-10 md:py-28 lg:grid-cols-[1fr_.8fr] lg:items-center lg:gap-24"><div><p className="home-label">{t.aiLabel}</p><h2 className="mt-4 max-w-xl font-display text-3xl font-semibold tracking-[-.04em] md:text-5xl">{t.aiTitle}</h2><p className="mt-6 max-w-xl text-base leading-relaxed text-perx-steel md:text-lg">{t.aiBody}</p><ul className="mt-8 space-y-3">{t.aiPoints.map((point) => <li key={point} className="flex items-center gap-3 text-sm font-medium text-[#2c4d48]"><Check size={16} className="text-[#16826d]" aria-hidden="true" />{point}</li>)}</ul></div><div className="home-ai-card"><div className="home-ai-card-top"><span><Sparkles size={16} aria-hidden="true" /> PERX</span><ShieldCheck size={19} aria-hidden="true" /></div><div className="home-ai-card-body"><p>{t.aiCardLabel}</p><h3>{t.aiCardTitle}</h3><span>{t.aiCardBody}</span></div><div className="home-ai-card-line" aria-hidden="true"><i /><i /><i /><i /></div></div></section>
 
-        <section className="home-journey"><div className="home-journey-inner"><div><p>{t.journeyLabel}</p><h2>{t.journeyTitle}</h2></div><div><p>{t.journeyBody}</p><Link href={journey}>{t.journeyCta}<ArrowRight size={17} aria-hidden="true" /></Link><small>{t.journeyNote}</small></div></div></section>
+        <section className="home-journey"><div className="home-journey-inner"><div><p>{t.journeyLabel}</p><h2>{t.journeyTitle}</h2></div><div><p>{t.journeyBody}</p><Link href={journey}>{t.journeyCta}<ArrowRight size={17} aria-hidden="true" /></Link></div></div></section>
       </main>
       <ContactSection locale={locale} />
       <Footer locale={locale} />
