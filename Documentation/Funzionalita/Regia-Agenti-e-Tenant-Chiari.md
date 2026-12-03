@@ -1,9 +1,40 @@
 ---
 tags: [perx, funzionalita, ai, agenti, chiari, in-corso]
-updated: 2026-11-27
+updated: 2026-12-03
 ---
 
 # Regia agenti e tenant Chiari — piano di implementazione
+
+> [!note] Scelte del 2026-12-03
+> - **Nessuna mail formale di assegnazione.** Chiari non ne riceve, a differenza dello studio
+>   precedente: i nuovi incarichi arrivano dal rapporto SF e dall'import, non dalla posta. La
+>   classificazione delle mail ha quindi cinque classi (`atto_firmato`, `sollecito`, `contestazione`,
+>   `iban`, `altro`) e nessun lavoro deve «creare una pratica» da una mail.
+> - **Coda unica per Chrome** (§3.9.1, P2.6): ogni richiesta all'estensione passa da una sola coda con
+>   priorità, posizione e attesa stimata, e l'estensione si ferma quando il perito prende Chrome.
+> - **Dati reali fuori dal repo.** Mail, numero di telefono, riferimenti e nomi degli assicurati sono
+>   stati sostituiti con valori di esempio in documentazione, test e script; la storia di git conserva
+>   ancora i vecchi valori finché non si decide D1.
+
+> [!note] Aggiornamento 2026-12-02
+> Il worker Mac esegue `classifica_mail` L1 con Foundation Models quando riceve un lavoro
+> esplicito, con output limitato alle categorie e senza cambiare la pratica; dichiara capacità e
+> rinnova il lease. Il risultato è leggibile da `GET /regia/lavori/{id}`. Il produttore automatico
+> Gmail, il benchmark e i livelli L2–L3 restano da realizzare. La valutazione `mac_idle` è ancora
+> basata sull'inattività dell'app, non su quella del Mac.
+>
+> Nuovo ponte HTTP iniziale per qualunque tenant: `POST /api/v1/agent/delegations` richiede la
+> sessione umana e un ID pratica; emette un token di 15 minuti per quella sola pratica. Il token
+> consente `GET /api/v1/agent/claim` e `POST /api/v1/agent/questions`, ed è rifiutato dalle route
+> umane. Il titolare attivo e l'appartenenza al tenant sono ricontrollati a ogni richiesta.
+> Nessun tool di approvazione, cambio stato o azione esterna è esposto. L'adattatore locale
+> `backend/mcp/server.py` espone queste due capacità via MCP stdio con l'SDK ufficiale: usa
+> `PERX_AGENT_TOKEN` e, facoltativamente, `PERX_AGENT_API_URL`. Il client deve ottenere una
+> delega tramite la sessione umana e riavviare l'adattatore quando scade. Le dipendenze sono
+> isolate in `backend/mcp/requirements.txt`; è stato verificato un round trip con client SDK e
+> servizio sintetico. Non è un server MCP remoto con OAuth, né collega ancora agenti esterni
+> alla coda o alla UI; benchmark agentico e valutazione MCP su casi reali restano da fare. Restano da
+> completare isolamento, autenticazione dei worker e lease concorrenti previsti in P0/P1.
 
 > [!note] Stato al 2026-11-27 (revisione dei commit `17fe7bb`…`0e87d10`)
 > - **F0** non fatta: manca l'accordo sul trattamento dati, il corpus e il benchmark. Il consenso
@@ -193,7 +224,7 @@ usano API 27 vanno dietro `#available` con ripiego su Ollama o cloud.
 
 | Compito | Oggi | Livello di partenza | Sale a |
 |---|---|---|---|
-| Classificare una mail (atto firmato, sollecito, incarico, contestazione, IBAN…) | Claude/Grok via connettore Gmail | L1 | L3 |
+| Classificare una mail (atto firmato, sollecito, contestazione, IBAN…) | Claude/Grok via connettore Gmail | L1 | L3 |
 | Estrarre IBAN, intestatario, importo, firma dall'atto | agente Sonnet | L1 + mod-97 | L2 → L4 |
 | Tipo della foto, bene, marca, modello | agente Sonnet | L1 (se `vision`) | L2 |
 | Leggere polizza, appendici, franchigie FE | Sonnet / Opus | L2 | L3 |
@@ -204,6 +235,18 @@ usano API 27 vanno dietro `#available` con ripiego su Ollama o cloud.
 | Approvazione, IBAN di terzi, contestazioni | perito | L4 | — |
 
 ### 3.5 Sala regia (l'interfaccia del supervisore)
+
+> [!NOTE] Scelta del 2026-12-03 — la Sala regia vive nella Dashboard, per tutti gli studi
+> Non è una pagina a sé nella barra laterale: è una sezione della **Dashboard**, che serve proprio a
+> questo (vedere a colpo d'occhio cosa richiede il perito), ed è disponibile a **ogni studio**, non
+> solo a Chiari. Conseguenze: la voce «Sala regia» della sidebar (`"sala-regia"` in `ContentView`) e
+> il vincolo `studio.salaRegia` / capacità `sala_regia` (`tenant_capabilities.py`) non servono più;
+> uno studio senza lavori né Questioni vede lo stato vuoto («nessun agente al lavoro»), non una
+> sezione nascosta. Le rotte `regia/*` non sono già vincolate da capacità: il vincolo era solo di
+> interfaccia. Nella Dashboard stanno agenti al lavoro, Questioni, approvazioni e Per oggi; il
+> dettaglio pratica si apre dalla pratica, mentre dove vive il Kanban resta da decidere (D7).
+> Stato: **non ancora implementato**; oggi esiste `SalaRegiaView` (lavori + Questioni aperte, polling
+> a 15 s) come pagina separata, visibile solo con `salaRegia`.
 
 Porta in PerX quello che oggi fa il cruscotto, con al centro gli agenti:
 
@@ -268,6 +311,36 @@ L'estensione resta l'unico esecutore su SF e ReClaim. Cambia con chi parla:
   AppleScript e `chrome-js.sh`: comandi ed esiti diretti, senza schede in primo piano;
 - con il **backend** per payload approvati, file scaricati da SF (nel vault) e cambi di stato,
   autenticata con l'utente PerX invece del controllo sull'ID dell'estensione.
+
+### 3.9.1 Coda unica per Chrome
+
+Chrome del perito è una sola risorsa e l'estensione è l'unico esecutore. Le richieste possono
+arrivare da più parti (Regia, MCP e agenti esterni, un pulsante dell'app, il perito stesso). Nessuna
+può parlare direttamente con l'estensione: tutte creano un lavoro con `resource = chrome` sul
+backend, e l'estensione prende dalla stessa coda. Così non esistono azioni in parallelo.
+
+- **Priorità.** Tre classi, nell'ordine: *interattiva* (il perito ha premuto un pulsante e aspetta),
+  *scadenza* (solleciti, atti firmati in arrivo), *di fondo* (batch notturno, riconciliazioni). A
+  parità di classe vale l'anzianità. Una priorità più alta non interrompe un passo in corso: passa
+  avanti al passo successivo.
+- **Risposta alla richiesta.** L'inserimento restituisce subito `job_id`, posizione in coda, il lavoro
+  che precede e un'attesa stimata. La stima è la somma delle durate mediane già registrate
+  (`duration_ms`) per i tipi di lavoro davanti, più il residuo del lavoro in corso; con meno di cinque
+  campioni per un tipo la risposta dice «non stimabile» invece di inventare un numero.
+- **Mani sul volante.** Il perito può prendere Chrome (pulsante in app o nel popup dell'estensione).
+  L'estensione termina il passo atomico in corso, salva un *checkpoint* (passo successivo, scheda,
+  indirizzo, pratica) e mette il lavoro in `paused`; il lease non scade e nessun altro lavoro parte.
+  Alla riconsegna («Ho finito») l'estensione verifica che la sessione SF/ReClaim e la pagina siano
+  ancora quelle del checkpoint: se sì riprende dal passo salvato, altrimenti ripete l'ultimo passo
+  solo se è idempotente, oppure apre una Questione. Se l'estensione rileva input reale dell'utente
+  nella scheda che sta guidando, si ferma da sola e chiede se hai preso il controllo.
+- **Passi idempotenti.** Ogni passo del piano ha una chiave e controlla «già fatto?» prima di salvare
+  (come `esegui` nel sistema locale), così una ripresa non duplica un salvataggio.
+- **Dati.** Estensione del lavoro: stato `paused`, `checkpoint_json`, `paused_reason`; una riga per
+  tenant e risorsa che dice chi tiene Chrome (`agente` o `perito`, da quando). `priority` esiste già.
+- **Aperto.** Se una richiesta interattiva può fermare un passo lungo (download) a metà; dopo
+  quanto una pausa dimenticata avvisa il perito; se la presa di controllo rilevata in automatico
+  basti o serva sempre il pulsante. Vedi D6.
 
 ### 3.10 MCP e agenti esterni
 
@@ -375,12 +448,16 @@ e non diventa Questione solo perché Apple Intelligence o Ollama non hanno rispo
   e la quota di compiti risolti senza L3 è nota.
 
 ### F6 — Sala regia
+- **Nella Dashboard, per tutti gli studi** (scelta 2026-12-03, §3.5): niente pagina separata, niente
+  capacità `sala_regia`; sezione con stato vuoto per chi non ha lavori. Primo passo: portare lì i
+  blocchi di `SalaRegiaView` (lavori in corso, Questioni aperte) e togliere voce di sidebar e vincolo.
 - Agenti al lavoro, Questioni, approvazioni, Kanban, dettaglio pratica, Per oggi (§3.5).
 - Notifiche iPhone/Watch; risposta e approvazione da iPhone.
 - Regolario: «fai sempre così» → regola proposta → conferma.
 - **Fatto quando:** il perito lavora una giornata intera senza il cruscotto locale.
 
 ### F7 — Estensione collegata a PerX
+- Coda unica per Chrome con priorità, posizione, attesa stimata, pausa e ripresa (§3.9.1, P2.6).
 - Native messaging con la Regia; autenticazione con l'utente PerX; endpoint backend equivalenti a
   `/api/estensione/*` e `/api/stima/payload`; file da SF nel vault; osservatore degli stati verso
   il backend con le stesse guardie.
@@ -483,6 +560,7 @@ l'account Google sono stati cancellati.
 Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 
 **P0.1 — Distinguere il perito da un agente**
+- *Stato (2026-12-03): fatto, con test.* `backend/app/core/agent_access.py`: token agente `regia_worker` (1 ora, `act=agent`) ottenuto da `POST /auth/agent-token`, che accetta solo la sessione del perito. `require_perito` protegge approvazione, risposta alle Questioni, conferma di una regola e IBAN firmato; il worker cambia stato con `source="agente"` (solo dentro un lavoro aperto) e non può usare `amount_exception_reason`; `approve_revision` rifiuta le revisioni superate. `RegiaWorker` usa il token agente (`BackendAPIClient.post(..., bearerToken:)`). Test: `tests/test_regia_permissions.py`. Limiti: il token non è revocabile prima della scadenza e, per il worker sul Mac, protegge dalle API e dagli agenti esterni, non da una sessione del perito compromessa.
 - *Problema (verificato).* `change_state` in `routes_regia.py` fissa `source = "perito"` e quindi il
   ramo «un agente cambia stato solo dentro un lavoro aperto» di `RegiaService.set_state` non è
   raggiungibile. `approve_revision` accetta qualunque utente del tenant e anche una revisione già
@@ -511,6 +589,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* codice + decisione (D2). *Dim.* M. *Dip.* nessuna; sblocca P2 e F8.
 
 **P0.2 — Stati coerenti: un campo per il codice del tenant**
+- *Stato (2026-12-03): fatto nel codice, con test; la migrazione `047` non è ancora applicata al database di produzione.* `claim_workflows.tenant_state_code` (nuova colonna) conserva il codice del tenant; `manual_state_*` vale solo per le scelte del perito. `set_state` e `_apply_review_state` scrivono slug PerX e codice insieme; l'import e la sync scrivono `tenant_state_code`. Test: `tests/test_regia_states.py` (14 codici, tre esiti, scelta manuale protetta, migrazione su SQLite con ritorno). **Ordine di rilascio:** applicare `047` (parte da sola all'avvio su Render) prima di rilanciare l'import `--sync`, che ora scrive la nuova colonna.
 - *Problema (verificato).* La voce «Stati Chiari rimappati sugli stati PerX» dice: `stato_corrente`
   = slug PerX, codice Chiari a parte, mappatura `perx_state()` (`chiari_states.py`). Il codice fa
   altro. `set_state` scrive il codice Chiari in `claim.stato_corrente` e lo salva in
@@ -518,13 +597,13 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
   quale esito Chiari vale (`DAL_PERITO`, `STIMA_DA_RIVEDERE`, `CHIUSURA_DA_RIVEDERE`: resta solo in
   `job.outcome`). In più l'import (`import_chiari_sinistri.py`) scrive il codice Chiari
   proprio in `manual_state_code` per tutte le 273 pratiche, come se fosse una scelta del perito.
-- *Intervento.* Nuova colonna `claim_workflows.tenant_state_code` (migrazione `045`, additiva, con
+- *Intervento.* Nuova colonna `claim_workflows.tenant_state_code` (migrazione `047`: la `045` e la `046` sono ora occupate da PerX Voice; additiva, con
   backfill da `manual_state_code`; poi `manual_state_code` e `manual_state_at` tornano a significare
   solo «scelta del perito» e il backfill li azzera dove `manual_state_at` è vuoto). `set_state`
   scrive `stato_corrente = perx_state(code)` e `tenant_state_code = code`; `manual_*` solo se
   `source == "perito"`. `_apply_review_state` scrive `da_revisionare` e `tenant_state_code` = esito
   del lavoro. L'import scrive `tenant_state_code`. Le viste leggono il codice del tenant da lì.
-- *File.* `backend/app/models/regia.py`, nuova `backend/migrations/versions/045_*.py`,
+- *File.* `backend/app/models/regia.py`, nuova `backend/migrations/versions/047_*.py`,
   `backend/app/services/regia_service.py`, `backend/app/domain/chiari_import.py`,
   `backend/scripts/import_chiari_sinistri.py`, `backend/app/api/v1/routes_regia.py`
   (risposta di `change_state`). Poi correggere la voce «Stati Chiari rimappati» in 06 con una nuova voce.
@@ -536,6 +615,10 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* codice. *Dim.* M. *Dip.* P0.1 (stessa `set_state`); precede P1.3.
 
 **P0.3 — Login Supabase: provider e verifica del token**
+- *Nota (2026-12-03).* Il login Google **c'è già e funziona** su Mac e su Lite (conferma dell'utente):
+  P0.3 non lo costruisce né lo cambia per chi lo usa. È solo un irrigidimento della sicurezza lato
+  server (che cosa il backend accetta come token valido) e della velocità (niente chiamata a Supabase a
+  ogni richiesta). Il punto (a) resta un'azione dell'utente in console Supabase.
 - *Problema (verificato).* `get_current_user` e `google_session` legano l'utente alla sola mail del
   token (`email`, `personal_email`, `professional_email`), senza controllare che l'identità venga
   da Google né che la mail sia verificata. Se in Supabase il provider email/password è attivo,
@@ -557,6 +640,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* utente-console (a) + codice (b, c). *Dim.* M. *Dip.* nessuna.
 
 **P0.4 — Repo pubblico: dati reali nel vault e nel codice**
+- *Stato (2026-12-03): parziale.* In documentazione, test e script mail, numero di telefono, riferimenti, numeri di compagnia e nomi degli assicurati sono sostituiti con valori di esempio; `bootstrap_chiari.py` non aggiunge più d'ufficio il dominio dello studio e `provision_chiari_voice.py` richiede mail e numero come argomenti. **Restano:** la storia git conserva i valori vecchi e il repo è ancora pubblico (D1); nel codice Swift ci sono indirizzi di un altro studio (mention e composizione mail) e un indirizzo personale in `CurrentUserService.swift`; una migrazione di Bignami contiene una mail personale; `PerX/Info.plist` contiene una chiave API Google. Quest'ultima e gli indirizzi nel codice non sono stati toccati perché sono configurazione dell'app.
 - *Problema (verificato).* La mail Chiari del perito compare in
   [[05-Stato-Sviluppo-e-Roadmap]] e in [[06-Decisioni-e-Intenzioni-Future]], ma anche in
   `backend/scripts/bootstrap_chiari.py` (solo il dominio), `backend/tests/test_chiari_tenant.py`
@@ -603,11 +687,11 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
   — una migrazione iniziale che crea lo schema attuale — oppure (b) in CI, partire da uno schema
   di produzione (`pg_dump --schema-only`, senza dati), fare `alembic stamp` alla revisione
   corrispondente e `upgrade head`. Consigliata (b): non tocca la storia delle migrazioni. Aggiungere
-  alla CI un passo che verifica `043`/`044`/`045` e il downgrade di `045`.
+  alla CI un passo che verifica `043`–`046` e il downgrade della nuova migrazione.
 - *File.* `.github/workflows/backend-ci.yml`, `backend/migrations/versions/`, nuova
   `backend/tests/schema_baseline.sql`.
 - *Test.* La CI stessa: `upgrade head` da baseline, poi `pytest`.
-- *Fatto quando.* La CI backend su `main` è verde e include `043`–`045`.
+- *Fatto quando.* La CI backend su `main` è verde e include `043`–`046`.
 - *Chi.* codice (+ utente-console per estrarre lo schema di produzione). *Dim.* L. *Dip.* nessuna.
 
 **P1.2 — CI web verde**
@@ -635,7 +719,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
   conflitto, sparite dal locale. Pianificazione: `launchd` sul Mac del perito, ogni ora, perché il
   JSON sta lì; all'avvio del sync verifica che il backend sia raggiungibile.
 - *File.* `backend/scripts/import_chiari_sinistri.py`, `backend/app/domain/chiari_import.py`,
-  nuova migrazione per `import_hash` (può stare nella `045`), `.plist` launchd fuori repo.
+  nuova migrazione per `import_hash` (può stare nella `047`), `.plist` launchd fuori repo.
 - *Test.* Secondo lancio senza modifiche → zero differenze; stato scelto dal perito dopo
   l'import → non sovrascritto e segnalato; pratica cancellata in locale → «sparita», non
   cancellata.
@@ -674,6 +758,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* utente-console. *Dim.* S. *Dip.* P0.3 non serve; meglio dopo P0.5 (test della route).
 
 **P1.6 — Lease con lock vero**
+- *Stato (2026-12-03): fatto, non provato su un Postgres reale.* `lease_next` prende un `pg_advisory_xact_lock` per studio (a livello di transazione, quindi valido anche dietro PgBouncer), filtra in SQL per tipi, livelli e risorse dichiarati dal worker e legge al massimo 200 lavori: niente più lock su tutti i lavori in attesa e il limite di un solo Chrome è nello stesso blocco del conteggio. Test su SQLite in `tests/test_regia_lease.py` (il lock non si esercita fuori da PostgreSQL).
 - *Problema (verificato).* `lease_next` legge i job `pending` e poi scrive, senza
   `SELECT … FOR UPDATE SKIP LOCKED`: due worker possono prendere lo stesso job e superare la
   capacità di `chrome` e `modello_locale`. L'indice `uq_regia_one_open_job_per_claim` evita due job
@@ -690,6 +775,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 ### P2 — Far lavorare davvero la Regia
 
 **P2.1 — Primo produttore: mail → `classifica_mail`**
+- *Nota (2026-12-03).* Chiari non riceve una mail formale di assegnazione: la classe `incarico` è stata tolta (cinque classi) e nessun lavoro nasce per «creare una pratica» da una mail. Il lavoro resta per le mail in arrivo, con `claim_id` vuoto finché la pratica non è abbinata.
 - *Problema (verificato).* I lavori nascono solo da `POST /regia/lavori`; la sync Gmail non
   accoda nulla (`classifica_mail` compare solo in `regia_scala.py`).
 - *Intervento.* In `GmailSyncService._import_message`, per ogni mail **in arrivo e nuova** (non
@@ -706,6 +792,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* codice. *Dim.* M. *Dip.* P0.1, P1.6.
 
 **P2.2 — Primo compito L1 reale: classificazione con FoundationModels**
+- *Stato (2026-12-03): parziale.* Il worker distingue «modello non disponibile» (rinviato, nessun tentativo consumato) da «risposta non valida» (errore: il backend conta il tentativo e sale di livello, prima restava rinviata per sempre). Mancano `@Generable`, il controllo che i dati compaiano nel testo e la prova su mail reali.
 - *Problema (verificato).* `RegiaWorker` per L0 rimanda indietro i campi dell'input e per L1–L3
   risponde «rinviato»: nessun modello viene chiamato.
 - *Intervento.* Per `classifica_mail`: sessione `SystemLanguageModel` con istruzioni dalle regole
@@ -762,6 +849,26 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
   e input stima (L2).
 - *Chi.* codice + decisione (D3, D5). *Dim.* L. *Dip.* D5 per L2/L3 con dati reali; L1 on-device no.
 
+**P2.6 — Coda unica per Chrome**
+- *Problema.* Il limite di un solo Chrome c'è (`CAPACITA["chrome"] = 1`), ma non esiste una coda
+  con priorità, chi chiede non sa quando toccherà a lui e l'estensione non può fermarsi quando il
+  perito prende Chrome.
+- *Intervento.* §3.9.1. Backend: classi di priorità sui lavori `chrome`; la risposta di `POST
+  /regia/lavori` per `chrome` include posizione e attesa stimata (mediana di `duration_ms` per
+  tipo); `GET /regia/chrome/coda`; `POST /regia/chrome/controllo` (`agente` o `perito`);
+  `POST /regia/lavori/{id}/pausa` e `/riprendi` con `checkpoint_json`; `lease_next` non assegna
+  `chrome` mentre lo tiene il perito. Una pausa mantiene il lease. Estensione e Sala regia in F7/F6.
+- *File.* `backend/app/services/regia_service.py`, `backend/app/domain/regia_scala.py`,
+  `backend/app/api/v1/routes_regia.py`, migrazione additiva (stato `paused`, `checkpoint_json`,
+  tabella del possesso di Chrome); l'estensione e l'app solo dopo.
+- *Test.* Due richieste insieme → un solo lavoro in corso e posizioni 1 e 2; una priorità interattiva
+  passa davanti ai lavori di fondo ma non a quello in corso; presa di controllo → nessun lease
+  `chrome` finché non viene riconsegnato; ripresa dallo stesso checkpoint; stima assente con pochi
+  campioni.
+- *Fatto quando.* Con il perito al comando di Chrome nessun lavoro `chrome` parte e, rilasciato, il
+  lavoro in pausa riprende dal passo salvato senza duplicare salvataggi.
+- *Chi.* codice, decisione D6. *Dim.* L. *Dip.* P0.1, P1.6.
+
 ### P3 — Il resto, in ordine
 
 1. **Dossier e polizze nel vault (F3).** Caricare i file dei dossier su Storage con struttura
@@ -773,6 +880,9 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
    (§7). *Codice. L.* Dip. P2.5 (corpus).
 3. **Sala regia completa (F6).** Agenti al lavoro, Questioni con prove e opzioni, approvazioni
    (solo con token perito, P0.1), Kanban, Per oggi, notifiche. *Codice. L.* Dip. P0.1, P2.1.
+   Dal 2026-12-03 vive **nella Dashboard e per tutti gli studi** (§3.5): il primo passo, piccolo e
+   indipendente dal resto, è spostare i blocchi di `SalaRegiaView` nella Dashboard e rimuovere voce di
+   sidebar e capacità `sala_regia`.
 4. **Estensione collegata (F7).** URL del backend configurabile e autenticazione con l'utente PerX,
    poi native messaging. *Codice. L.* Dip. P0.1.
 5. **MCP e agenti esterni (F8).** Server MCP remoto senza strumenti di approvazione; usa il token
@@ -810,8 +920,16 @@ produzione prima della chiusura di P0.1 e P0.2.**
 - **D5 — Dati di Chiari ai livelli L2/L3.** L'accordo sul trattamento dati (§8.6, F0) copre PCC e
   Claude? Finché non è firmato, il benchmark e i compiti con dati reali restano a L1 e Ollama.
 
+- **D6 — Coda Chrome.** Una richiesta interattiva può interrompere un passo lungo oppure aspetta
+  sempre la fine del passo (consigliato)? La presa di controllo basta rilevarla dall'input reale o
+  serve sempre il pulsante «Prendo io Chrome» (consigliato: pulsante, con rilevamento come rete di
+  sicurezza)? Dopo quanto una pausa dimenticata ti avvisa?
+- **D7 — Dove vive il Kanban.** La Sala regia entra nella Dashboard (§3.5), ma una lavagna a colonne
+  con gli stati del tenant è troppo grande per una sezione. Resta una vista dentro Sinistri (consigliato,
+  con il filtro «solo ciò che richiede il perito») o diventa un'apertura a schermo intero dalla Dashboard?
+
 Restano aperte, senza cambiare, le decisioni 8.1, 8.2, 8.3, 8.5 e 8.7. La 8.4 (progetto Google della
 posta) è di fatto risolta: il client OAuth è interno al Workspace Chiari.
 
 ---
-Ultimo aggiornamento: 2026-11-27 (piano di intervento aggiornato, §10)
+Ultimo aggiornamento: 2026-12-03 (scelte Chiari, coda Chrome e Sala regia nella Dashboard; piano §10 del 2026-11-27)

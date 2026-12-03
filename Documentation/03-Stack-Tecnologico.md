@@ -1,6 +1,6 @@
 ---
 tags: [perx, stack, tecnologia]
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 # Stack tecnologico
@@ -14,6 +14,7 @@ updated: 2026-11-26
 | Calcolo perizia | Motore di stima in Swift puro (`Foundation.Decimal`, hash SHA-256 con `CryptoKit`) — vedi [[Motore-di-Stima]] |
 | Rete | `HubAPIAdapterClient` (HTTP verso backend cloud, refresh token automatico) |
 | Pattern applicativo | Adapter (`TaskAdapter`, `ClaimAdapter`, `EmailAdapter`) per routing locale/hub/cloud |
+| AI on-device Apple | Foundation Models (`SystemLanguageModel`, `LanguageModelSession`) su macOS/iOS 26+; stato runtime esplicito e generazione locale per richiesta |
 | AI locale | Ollama, raggiunto solo tramite `PerX Local Agent` (XPC service, bundle `it.pernozzoli.PerX.LocalAgent`) |
 | AI cloud | `CloudAIService` / `ClaudeAIService` (`Services/AI/`) |
 | Distribuzione | Developer ID diretto, hardened runtime, no sandbox App Store |
@@ -43,6 +44,7 @@ Dettagli → [[PerXHub]].
 | Auth | JWT Bearer, hashing password in `app/core/security.py`; supporto opzionale a Supabase Auth (`FF_CLOUD_AUTH_ENABLED`) |
 | Storage file | Supabase Storage (bucket `perx-portal-uploads`) per il portale; vault documentale su Mac mini, con provider **S3-compatibile** (`boto3`, AWS S3 `eu-south-1`) predisposto ma non attivo; `moto` sia nei test sia come server S3 locale in Docker per la simulazione |
 | Email | Resend (invio/ricezione, pipeline webhook) |
+| Telefonia MVP | LiveKit SIP lato server; DIDWW resta dietro trunk LiveKit. Il Mac usa il client WebRTC LiveKit, senza credenziali SIP. Vedi [[Chiamate-PerX]]. |
 | Deploy | Docker, hosting su Render (`render.yaml`, servizio `perx-api`) |
 | Feature flag | `FF_TASKS_ENABLED`, `FF_LOCAL_AI_PROCESS_JOBS_ENABLED`, `SINGLE_TENANT_MODE`, `PORTAL_DEV_CLAIM_REFERENCE_ONLY_AUTH`, ecc. |
 
@@ -73,4 +75,4 @@ Dettagli → [[Portal-Web-Assicurati]], [[CatDispatcher]], [[Altre-Web-App]], [[
 | Schemi dedicati per app satellite | es. `bignami` (Postgres schema separato da `public`) |
 
 ---
-Ultimo aggiornamento: 2026-11-26 (boto3 / storage S3-compatibile)
+Ultimo aggiornamento: 2026-12-02 (include boto3 / storage S3-compatibile del 2026-11-26)

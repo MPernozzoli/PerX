@@ -1,6 +1,6 @@
 ---
 tags: [perx, moc]
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 # PerX — Vault di documentazione
@@ -44,6 +44,7 @@ Dettagli → [[01-Panoramica]].
 - [[Gestione-Sinistri]] — ciclo di vita del sinistro, stati SVxxx, documentale
 - [[Motore-di-Stima]] — calcolo deterministico della perizia (Decimal), esiti, revisioni e approvazione
 - [[Comunicazioni]] — mail, WhatsApp, chat interna/esterna, routing
+- [[Chiamate-PerX]] — specifica DIDWW/LiveKit SIP, squillo multidispositivo e TODO post-MVP
 - [[Sistema-Task]] — task locali (iOS) + task server condivisi, sync offline-first
 - [[AI-Locale-e-Cloud]] — AI locale (Ollama via Local Agent XPC) e AI cloud
 - [[Videoperizia]] — perizia da remoto via videochiamata
@@ -53,4 +54,4 @@ Dettagli → [[01-Panoramica]].
   Intelligence → modelli grandi → perito supervisore) e porting del tenant Chiari
 
 ---
-Ultimo aggiornamento: 2026-11-26
+Ultimo aggiornamento: 2026-12-02

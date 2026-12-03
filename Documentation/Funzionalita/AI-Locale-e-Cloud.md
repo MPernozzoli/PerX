@@ -1,6 +1,6 @@
 ---
 tags: [perx, funzionalita, ai, ollama]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # AI locale e cloud
@@ -33,6 +33,20 @@ nome-agente ↔ servizio, aggiornare questa nota con il collegamento preciso.
 > L'IA di PerX dovrebbe organizzarsi attorno a una **Regia** di agenti che gestisce i sinistri
 > con una scala di livelli (regole → Apple Intelligence on-device → Private Cloud Compute/Ollama
 > → cloud → perito supervisore). Piano → [[Regia-Agenti-e-Tenant-Chiari]].
+
+Dal 2026-12-02 il worker Regia sul Mac può classificare con Foundation Models un lavoro
+`classifica_mail` già accodato: accetta solo una delle cinque categorie previste (atto firmato, sollecito, contestazione, IBAN, altro:
+Chiari non ha una mail di assegnazione), registra il risultato come proposta e rinvia se il modello non è
+disponibile; una risposta non valida è invece un errore, che consuma un tentativo e fa salire di livello.
+Dal 2026-12-03 il worker non usa la sessione del perito ma un token agente di un'ora
+(`POST /auth/agent-token`), che non può approvare, rispondere alle Questioni né scegliere lo stato come
+perito.
+Il worker dichiara tipi, livelli e risorse supportati e rinnova il lease durante l'elaborazione.
+Non esiste ancora un produttore automatico Gmail → Regia né una verifica di qualità sul corpus;
+il comportamento `mac_idle` attuale indica solo se PerX è inattiva, non l'inattività reale del Mac.
+La collaborazione esterna iniziale usa un'API HTTP con delega temporanea a una pratica e un
+adattatore MCP locale stdio per leggere la pratica e aprire questioni: vedi
+[[Regia-Agenti-e-Tenant-Chiari]]. Non è ancora disponibile un server MCP remoto con OAuth.
 
 ## Local Agent (AI locale su macOS)
 
@@ -88,6 +102,22 @@ hardened runtime attivo sull'XPC service, con lo stesso workflow Developer ID.
 - `AIManager` — orchestratore. Dal 2026-11-27 la coda e il campionamento di
   `ResourceMonitor` partono solo mentre c’è un task in corso o in attesa. La schermata
   impostazioni AI tiene il monitor acceso finché è visibile, poi lo rilascia.
+- `AppleAIService` — unico provider generativo on-device per Apple Intelligence. Dal 2026-12-02
+  usa esclusivamente `FoundationModels` / `SystemLanguageModel` su macOS e iOS 26+: verifica
+  `availability` con il motivo preciso (modello in download, Apple Intelligence disattivata,
+  hardware non idoneo), crea una `LanguageModelSession` indipendente per ogni richiesta e non
+  spaccia più un'euristica `NaturalLanguage` per una risposta IA. Per riassunti e riscritture
+  usa le guardrail `permissiveContentTransformations`, pensate da Apple per trasformazioni
+  text-to-text; il contenuto di email/documenti resta delimitato come dato, non come istruzione.
+- `AppleIntelligenceService` conserva estrazioni deterministiche (date, importi, riferimenti),
+  ma delega a `AppleAIService` tutti i riassunti e le riscritture usati da mail, diario,
+  WhatsApp, descrizione rischio e composizione email. Il pulsante «Riassumi» nel dettaglio
+  WhatsApp usa ora lo stesso percorso e mostra avanzamento/esito invece di restare un TODO.
+  L'analisi semantica delle comunicazioni dichiara esplicitamente il formato JSON richiesto;
+  prima riceveva invece un dizionario Swift incompatibile con il suo parser.
+- Il riepilogo IA della Dashboard richiede Apple Intelligence reale, senza fallback a un altro
+  provider sotto la stessa etichetta. Se il modello non risponde, la UI mostra un riepilogo
+  locale deterministico con una nota esplicita; le Impostazioni espongono lo stato runtime reale.
 - `CloudAIService` / `ClaudeAIService` — AI cloud.
 - `LocalModelService` — AI locale (si appoggia al Local Agent per Ollama).
 
@@ -111,4 +141,4 @@ un sinistro). Feature flag: `FF_LOCAL_AI_PROCESS_JOBS_ENABLED`. Vedi anche
 [[04-Infrastruttura-e-Deploy]].
 
 ---
-Ultimo aggiornamento: 2026-11-27
+Ultimo aggiornamento: 2026-12-02

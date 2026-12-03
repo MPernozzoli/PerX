@@ -26,6 +26,8 @@ struct PerXApp: App {
         CommunicationStartService.configure(transport: HubAPIAdapterClient.shared)
         CommunicationNotificationService.shared.registerNotificationCategories()
         IncomingCallPoller.shared.start()
+        // Call log condiviso: sync su avvio/attivazione/rete/SSE, store legati a utente+tenant
+        MacCallLogCoordinator.shared.start()
     }
     
     var body: some Scene {
@@ -149,13 +151,6 @@ struct PerXApp: App {
                 // I file sono ora gestiti internamente in Application Support
                 print("[PerXApp] Gestione file interna attiva")
 
-                // Pulisci la root di Claims spostando file/cartelle nelle cartelle corrette
-                Task {
-                    await CPUThrottler.shared.runAtStartup {
-                        FileService.shared.cleanupClaimsRoot()
-                    }
-                }
-
                 // Avvia solo i servizi ammessi da questo account.
                 if GoogleAuthService.shared.isAuthenticated {
                     Task {
@@ -190,6 +185,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Imposta il delegate per le notifiche locali
         UNUserNotificationCenter.current().delegate = self
+
+        Task.detached(priority: .utility) {
+            await CPUThrottler.shared.throttleIfNeeded()
+            FileService.shared.cleanupClaimsRoot()
+        }
         
         // Backfill solleciti consolidati sui sinistri esistenti (una tantum)
         Task { @MainActor in
@@ -344,6 +344,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                             sessionId: sessionId,
                             actionType: actionType
                         )
+                        #if os(macOS)
+                        if let token = result?.livekitToken {
+                            IncomingCallWindowManager.shared.dismiss()
+                            RingbackPlayer.shared.stop()
+                            CallWindowManager.shared.openCallWindow(
+                                token: token,
+                                displayName: userInfo["callerName"] as? String ?? "Chiamata in arrivo",
+                                isIncoming: true
+                            )
+                        }
+                        #endif
                         if result?.openClaim == true,
                            let claimReference,
                            !claimReference.isEmpty {

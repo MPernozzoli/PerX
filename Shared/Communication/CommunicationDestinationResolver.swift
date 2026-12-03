@@ -14,19 +14,42 @@ struct CommunicationDirectoryUser: Hashable {
     var communicationStatus: CommunicationStatus
 }
 
+/// Risolve il testo digitato in destinazioni chiamabili.
+/// Gli interni (colleghi, interni, team, code) arrivano ESCLUSIVAMENTE dalla directory reale
+/// del backend (`GET /communications/contacts`, gia' filtrata per tenant e utente): nessun dato fittizio.
 struct CommunicationDestinationResolver: CommunicationDestinationResolving {
     var users: [CommunicationDirectoryUser]
     var teamDestinations: [CommunicationContactSuggestion]
     var queueDestinations: [CommunicationContactSuggestion]
 
     init(
-        users: [CommunicationDirectoryUser] = CommunicationDestinationResolver.seedUsers,
-        teamDestinations: [CommunicationContactSuggestion] = CommunicationDestinationResolver.seedTeams,
-        queueDestinations: [CommunicationContactSuggestion] = CommunicationDestinationResolver.seedQueues
+        users: [CommunicationDirectoryUser] = [],
+        teamDestinations: [CommunicationContactSuggestion] = [],
+        queueDestinations: [CommunicationContactSuggestion] = []
     ) {
         self.users = users
         self.teamDestinations = teamDestinations
         self.queueDestinations = queueDestinations
+    }
+
+    /// Costruisce il resolver dai suggerimenti reali del backend (sezione `team` = colleghi con/senza interno).
+    init(directory: [ContactSuggestionItem], tenantId: String) {
+        let members = directory.filter { $0.section == .team && $0.isInternal }
+        self.users = members.compactMap { item in
+            guard let userId = item.targetId else { return nil }
+            let ext = item.extension?.trimmingCharacters(in: .whitespaces)
+            return CommunicationDirectoryUser(
+                id: userId,
+                tenantId: tenantId,
+                displayName: item.displayName,
+                extensionNumber: (ext?.isEmpty == false) ? ext : nil,
+                extensionEnabled: ext?.isEmpty == false,
+                availabilityStatus: .available,
+                communicationStatus: .idle
+            )
+        }
+        self.teamDestinations = []
+        self.queueDestinations = []
     }
 
     func resolve(destination rawDestination: String, context: CommunicationContext) -> CommunicationResolution {
@@ -130,23 +153,6 @@ struct CommunicationDestinationResolver: CommunicationDestinationResolving {
             rawValue: rawValue
         )
     }
-}
-
-private extension CommunicationDestinationResolver {
-    static let seedUsers: [CommunicationDirectoryUser] = [
-        CommunicationDirectoryUser(id: "user-massimo", tenantId: "default", displayName: "Massimo", extensionNumber: "101", extensionEnabled: true, availabilityStatus: .available, communicationStatus: .idle),
-        CommunicationDirectoryUser(id: "user-sami", tenantId: "default", displayName: "Sami", extensionNumber: "102", extensionEnabled: true, availabilityStatus: .available, communicationStatus: .idle),
-        CommunicationDirectoryUser(id: "user-segreteria", tenantId: "default", displayName: "Segreteria", extensionNumber: "103", extensionEnabled: true, availabilityStatus: .busy, communicationStatus: .inCall)
-    ]
-
-    static let seedTeams: [CommunicationContactSuggestion] = [
-        CommunicationContactSuggestion(id: "team-periti", displayName: "Team periti", detail: "Routing interno PerX", rawDestination: "team:periti", destinationTypeHint: .internalTeam),
-        CommunicationContactSuggestion(id: "team-segreteria", displayName: "Segreteria", detail: "Routing interno PerX", rawDestination: "team:segreteria", destinationTypeHint: .internalTeam)
-    ]
-
-    static let seedQueues: [CommunicationContactSuggestion] = [
-        CommunicationContactSuggestion(id: "queue-triage", displayName: "Coda triage sinistri", detail: "Prima disponibilita'", rawDestination: "queue:triage", destinationTypeHint: .queue)
-    ]
 }
 
 private extension String {

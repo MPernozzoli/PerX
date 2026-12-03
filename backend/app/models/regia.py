@@ -36,6 +36,9 @@ class ClaimWorkflow(Base):
     passages_json = Column(JSON, nullable=True)
     checks_json = Column(JSON, nullable=True)
     reclaim_model = Column(String, nullable=True)
+    # Codice di stato del tenant (per Chiari: DAL_PERITO, ATTO_INVIATO…), a prescindere da chi l'ha messo.
+    tenant_state_code = Column(String, nullable=True, index=True)
+    # Solo l'ultima scelta fatta dal perito: l'import e gli agenti non la scrivono mai.
     manual_state_code = Column(String, nullable=True)
     manual_state_at = Column(DateTime(timezone=True), nullable=True)
 

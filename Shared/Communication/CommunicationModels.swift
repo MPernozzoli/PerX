@@ -202,6 +202,9 @@ struct CommunicationLiveKitToken: Codable, Hashable {
     let sessionId: String
     let callId: String?
     let displayName: String?
+    /// True only when the room contains a PSTN SIP participant. Optional keeps
+    /// a new client compatible with a backend that has not yet been deployed.
+    let isPSTN: Bool?
 
     enum CodingKeys: String, CodingKey {
         case token
@@ -214,6 +217,7 @@ struct CommunicationLiveKitToken: Codable, Hashable {
         case sessionId = "session_id"
         case callId = "call_id"
         case displayName = "display_name"
+        case isPSTN = "is_pstn"
     }
 }
 
@@ -302,11 +306,36 @@ struct CommunicationStartResponse: Codable {
     }
 }
 
+enum CommunicationDeviceIdentity {
+    private static let storageKey = "perx.communication.device-id.v1"
+
+    /// Opaque identifier stable for one app installation. It is not a hardware
+    /// identifier and only scopes the call answer lease.
+    static var current: String {
+        if let value = UserDefaults.standard.string(forKey: storageKey), !value.isEmpty {
+            return value
+        }
+        let value = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(value, forKey: storageKey)
+        return value
+    }
+}
+
 struct CommunicationSessionActionRequest: Codable {
     let actionType: CommunicationNotificationActionType
+    let deviceId: String?
+
+    init(
+        actionType: CommunicationNotificationActionType,
+        deviceId: String? = CommunicationDeviceIdentity.current
+    ) {
+        self.actionType = actionType
+        self.deviceId = deviceId
+    }
 
     enum CodingKeys: String, CodingKey {
         case actionType = "action_type"
+        case deviceId = "device_id"
     }
 }
 
@@ -316,6 +345,7 @@ struct CommunicationIncomingCallItem: Codable, Identifiable {
     let displayName: String?
     let state: String
     let transport: String
+    var destinationType: CommunicationDestinationType? = nil
     let livekitRoomName: String?
     let claimId: String?
     let createdAt: Date
@@ -328,6 +358,7 @@ struct CommunicationIncomingCallItem: Codable, Identifiable {
         case displayName = "display_name"
         case state
         case transport
+        case destinationType = "destination_type"
         case livekitRoomName = "livekit_room_name"
         case claimId = "claim_id"
         case createdAt = "created_at"

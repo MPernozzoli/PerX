@@ -8,8 +8,9 @@ from app.domain.tenant_capabilities import allows, apply_profile_locks, capabili
 
 
 def test_chiari_profile_locks_outward_functions():
-    settings = chiari_settings(allowed_domains=["chiarisrl.it"], internal_emails=["perito@chiarisrl.it"])
+    settings = chiari_settings(allowed_domains=["studio.example"], internal_emails=["perito@studio.example"])
     settings["capabilities"]["portal_assicurati"] = True
+    settings["capabilities"]["chiamate_perx"] = False
     settings["portal_domains"] = ["chiari.example"]
     locked = apply_profile_locks(settings)
     caps = capabilities_for(locked)
@@ -19,7 +20,7 @@ def test_chiari_profile_locks_outward_functions():
     assert caps["videoperizia"] is False
     assert caps["inviti_utenti"] is False
     assert caps["whatsapp"] is False
-    assert caps["chiamate_perx"] is False
+    assert caps["chiamate_perx"] is True
     assert caps["link_pubblici"] is False
     assert caps["studio_condiviso"] is False
     assert caps["posta"] is True
@@ -131,6 +132,43 @@ def test_dated_rules_and_claim_mapping_keep_counts_without_names():
     assert "Mario Rossi" not in json_summary(summary)
 
 
+def test_chiari_import_keeps_real_operational_dates_without_inventing_assignment():
+    mapped = map_claim("tenant", {
+        "rif_chiari": "26-123456",
+        "stato": "CHIUSO",
+        "compagnia": "Vittoria",
+        "data_incarico": "2026-01-02",
+        "data_chiusura": "2026-02-03",
+        "atti_inviati": [
+            {"ora": "2026-01-10T09:00:00+00:00"},
+            {"ora": "2026-01-12T09:00:00+00:00"},
+        ],
+        "atto_firmato": {"data": "2026-01-15"},
+    })
+    assert mapped["compagnia"] == "Vittoria Assicurazioni S.p.A."
+    assert mapped["compagnia_id"]
+    assert mapped["data_assegnazione"] is None
+    assert mapped["data_invio_atto"] == "2026-01-12T09:00:00+00:00"
+    assert mapped["data_ritorno_atto"] == "2026-01-15"
+    assert mapped["closed_at"] == "2026-02-03"
+    other = map_claim("tenant", {"rif_chiari": "26-123457", "compagnia": "Altra compagnia"})
+    assert other["compagnia_id"] is None
+
+
+def test_incremental_sync_protects_later_perx_changes_and_manual_states():
+    from datetime import datetime, timezone
+    from scripts.import_chiari_sinistri import _can_sync_state
+
+    claim = {"state_changed_at": "2026-12-01T10:00:00+00:00", "stato_corrente": "chiusa"}
+    existing = {"stato_corrente": "atto_inviato", "updated_at": datetime(2026, 11, 27, tzinfo=timezone.utc),
+                "manual_state_at": None}
+    assert _can_sync_state(claim, existing)
+    assert not _can_sync_state(claim, {**existing, "manual_state_at": datetime(2026, 11, 28, tzinfo=timezone.utc)})
+    assert not _can_sync_state(claim, {**existing, "updated_at": datetime(2026, 12, 2, tzinfo=timezone.utc)})
+    assert not _can_sync_state({**claim, "state_changed_at": None}, existing)
+    assert not _can_sync_state(claim, {**existing, "stato_corrente": "chiusa"})
+
+
 def test_chiari_open_states_use_perx_substati():
     from app.domain.chiari_states import perx_state
 
@@ -158,7 +196,7 @@ def test_claim_response_keeps_chiari_state():
     claim = ClaimResponse.model_validate({
         "id": "claim-1",
         "tenant_id": "tenant-1",
-        "external_ref": "26-602322",
+        "external_ref": "26-123456",
         "stato_corrente": "CHIUSO",
         "created_at": datetime.now(timezone.utc),
         "updated_at": datetime.now(timezone.utc),
@@ -166,7 +204,7 @@ def test_claim_response_keeps_chiari_state():
         "version": 1,
     })
     assert claim.stato_corrente == "CHIUSO"
-    assert claim.external_ref == "26-602322"
+    assert claim.external_ref == "26-123456"
 
 
 def json_summary(summary: dict) -> str:

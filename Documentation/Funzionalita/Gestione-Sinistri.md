@@ -1,12 +1,44 @@
 ---
 tags: [perx, funzionalita, sinistri]
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 # Gestione sinistri
 
 Funzionalità centrale della piattaforma: copre l'intero ciclo di vita di un sinistro property,
 dalla presa in carico alla chiusura pratica.
+
+## Migrazione Chiari e Vittoria (2026-12-02)
+
+Il mirror dell'account converte anche i vecchi codici Chiari negli stati PerX visualizzati dai
+filtri e copia dal backend le date di incarico, assegnazione, invio/ritorno atto, revoca e
+chiusura. Contatori e consuntivo usano lo stesso ambito dell'utente Google e del tenant attivi.
+Le date assenti nella sorgente restano assenti: in particolare non si presume la data di
+assegnazione da quella di incarico. Nel consuntivo, medie e durate dipendono quindi dalla
+completezza dei dati disponibili.
+
+I contatori degli stati si aggiornano anche quando il fetch Core Data riceve o modifica le
+pratiche dopo la notifica del contesto e applicano lo stesso riconoscimento dell'assegnatario
+della lista. La ricerca globale sospende i filtri solo quando contiene effettivamente testo.
+
+Vittoria Assicurazioni è riconosciuta nel catalogo app e nella rubrica del tenant Chiari.
+La fonte Chiari richiede atto e foto in chiusura, con eccezione per l'assenza di foto quando
+il sopralluogo non è avvenuto; l'atto non è necessariamente firmato (negative e solleciti senza
+risposta). La checklist app propone foto e atto: l'eccezione va ancora gestita nel contesto
+della pratica, non è un automatismo di blocco. Nomenclatura, limiti e target Vittoria non
+risultano definiti nella sorgente: i valori generici dell'app non sono prescrizioni della compagnia.
+I target Vittoria non configurati non producono colori di valutazione nel consuntivo; nelle
+impostazioni i valori generici sono segnalati come tali. I range generici continuano a influire
+sulle statistiche filtrate per importo e non vanno considerati limiti ufficiali Vittoria.
+
+Per riconciliare il database esistente, `import_chiari_sinistri.py --sync` mostra l'anteprima;
+`--sync --validate` esegue le scritture in transazioni annullate; `--sync --apply` inserisce
+solo pratiche nuove, aggiorna uno stato esistente solo se la data `stato_da.data` della fonte è
+successiva all'ultima modifica PerX e non esiste una scelta manuale PerX, e integra solo date
+e collegamenti compagnia mancanti. L'import storico senza `--sync` rimane sovrascrivente e non
+va usato per sincronizzare pratiche già lavorate. I dossier non sono ancora copiati nel vault.
+Il 2026-12-02 la sincronizzazione è stata applicata e verificata sul tenant Chiari: 309 pratiche,
+di cui 258 chiuse; la rubrica Vittoria è associata a 308 pratiche e una pratica AXA resta distinta.
 
 ## Modello di stato
 
@@ -101,4 +133,4 @@ legate al sinistro (es. job `local_ai.diary_entry_analysis` accodato per comunic
 Vedi [[AI-Locale-e-Cloud]].
 
 ---
-Ultimo aggiornamento: 2026-11-26
+Ultimo aggiornamento: 2026-12-02

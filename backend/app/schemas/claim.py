@@ -86,6 +86,13 @@ class ClaimUpdate(ClaimBase):
 
 class ClaimResponse(ClaimBase):
     stato_corrente: str
+    danno_accertato: Optional[Decimal] = None
+    # Date operative esposte in lettura per il mirror e il consuntivo.
+    data_incarico: Optional[datetime] = None
+    data_assegnazione: Optional[datetime] = None
+    data_invio_atto: Optional[datetime] = None
+    data_ritorno_atto: Optional[datetime] = None
+    data_revoca: Optional[datetime] = None
     id: str
     tenant_id: str
     created_at: datetime

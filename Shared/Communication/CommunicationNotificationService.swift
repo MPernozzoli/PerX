@@ -88,6 +88,15 @@ final class CommunicationNotificationService {
         #endif
     }
 
+    /// Toglie dal Centro Notifiche la chiamata in arrivo (risposta da un altro client, chiusa, persa).
+    func removeIncomingCallNotification(sessionId: String) {
+        #if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: ["communication-\(sessionId)"])
+        center.removePendingNotificationRequests(withIdentifiers: ["communication-\(sessionId)"])
+        #endif
+    }
+
     func actionType(for notificationActionIdentifier: String) -> CommunicationNotificationActionType? {
         switch notificationActionIdentifier {
         case Self.answerActionIdentifier:

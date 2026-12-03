@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.claim_status import ClaimStatus
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import BackgroundSessionLocal as AsyncSessionLocal
 from app.models.claim import Claim
 from app.models.claim_assignment import ClaimAssignment
 from app.models.claim_event import ClaimEvent

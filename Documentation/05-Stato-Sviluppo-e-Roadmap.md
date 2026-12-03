@@ -1,6 +1,6 @@
 ---
 tags: [perx, stato, roadmap]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Stato di sviluppo e roadmap
@@ -103,9 +103,12 @@ Vedi [[Login-Unificato-SSO]] per il piano completo (5 fasi). Ad oggi:
 - Profilo `chiari`: un solo perito, senza portale assicurati, Cat Dispatcher e funzioni verso
   colleghi o assicurati. Vedi [[Regia-Agenti-e-Tenant-Chiari]] e la decisione dello stesso giorno.
 - Import delle 273 pratiche Chiari sul tenant (2026-11-27): riferimenti nel formato
-  `26-602322`, 658 revisioni, 259 atti, 6357 eventi. I file dei dossier restano nella cartella locale.
+  `26-123456`, 658 revisioni, 259 atti, 6357 eventi. I file dei dossier restano nella cartella locale.
+- Aggiornamento 2026-12-02: sincronizzazione incrementale verificata di 36 nuove pratiche e
+  57 stati più recenti; il tenant contiene ora 309 pratiche, 258 chiuse. Vittoria è in rubrica.
+  Recuperate 28 associazioni Gmail; le modifiche backend e app del task attendono distribuzione.
 - Migrazione `043` applicata sul database (2026-11-27). Tenant `chiari` e utente
-  `massimo.pernozzoli@chiarisrl.it` creati: entra con Google, senza password.
+  `perito@studio.example` creati: entra con Google, senza password.
 - Posta Gmail sul backend (2026-11-27): storico e mail nuove in `emails`, allegati sul bucket
   `perx-portal-uploads`. Il bucket non esisteva e Storage rispondeva 400: creato lo stesso giorno
   (migrazione `044`). Le mail già salvate senza file si riprendono a gruppi di 20. Invio dalla casella Workspace con la firma `sendAs`. La mail si abbina prima al riferimento
@@ -117,9 +120,27 @@ Vedi [[Login-Unificato-SSO]] per il piano completo (5 fasi). Ad oggi:
 
 ### Ancora da fare
 - Consenso e benchmark (F0), topic Pub/Sub Gmail da creare sul progetto Google, copia dei dossier
-  nel vault, estensione, MCP. La Regia assegna i lavori e la scala L0–L4 è nel backend, per ogni
-  tenant; il worker sul Mac prende i lavori L0. Resta da collegare Apple Intelligence, Ollama e
-  Claude ai livelli L1–L3, e da misurare una settimana di chiusure contro la coda locale.
+  nel vault, estensione e MCP remoto con OAuth. La Regia assegna i lavori e la scala L0–L4 è nel backend, per ogni
+  tenant; dal 2026-12-02 il worker Mac gestisce `importi` L0 e `classifica_mail` L1 espliciti. Dal
+  2026-12-03 usa un token agente separato dal perito, i lease sono serializzati per studio e il codice di
+  stato del tenant ha un campo suo (`047`, da applicare in produzione).
+  Mancano il produttore automatico mail, Ollama/Claude ai livelli L2–L3, l'isolamento completo dei
+  worker e la misura su una settimana di chiusure contro la coda locale. Il ponte HTTP di delega
+  agente a una pratica dispone di un adattatore MCP locale limitato e non sostituisce il flusso
+  di approvazione né il previsto MCP remoto.
+
+## Apple Intelligence nell'app — dettaglio stato
+
+### Implementato (2026-12-02)
+
+- Il percorso generativo Apple è centralizzato in `AppleAIService` e usa effettivamente
+  Foundation Models; non considera più le sole euristiche `NaturalLanguage` come disponibilità
+  di Apple Intelligence. Dashboard, riassunti email/diario/WhatsApp (compreso il pulsante nel
+  dettaglio chat) e riscritture condividono questo percorso.
+- Disponibilità, toggle utente e motivazione di indisponibilità sono visibili nelle Impostazioni.
+  Il riepilogo Dashboard non attribuisce mai a Apple Intelligence un fallback Ollama o euristico.
+- La build macOS Debug del target `PerX` è verde con Xcode 27.2. Resta da fare una prova manuale
+  sul dispositivo con Apple Intelligence attiva per valutare qualità dei prompt e latenza reali.
 
 ### Da fare / da verificare
 - Prova a mano nell'app delle sei pagine su perizie reali (non ancora fatta: l'avvio migra lo store locale).
@@ -127,6 +148,21 @@ Vedi [[Login-Unificato-SSO]] per il piano completo (5 fasi). Ad oggi:
 - Sinistri collegati multi-pratica con bene comune identico su più perizie.
 - Esito derivato dalla `definizione` del sinistro per le pratiche già chiuse.
 - Motore condiviso con il backend/MCP o spostato in `PerXCore` per `swift test` in CI.
+
+## Chiamate PerX — telefonia e dispositivi
+
+- **Base esistente:** voce/video interni su LiveKit e componenti per notifiche e gestione sessioni.
+- **MVP implementato, non ancora configurato/deployato (2026-12-02):** telefonia DIDWW tramite
+  LiveKit SIP per Chiari: chiamata PSTN outbound server-side, webhook LiveKit firmato per inbound,
+  persistenza di DID/trunk assegnati, arbitraggio atomico della prima risposta e finestra/polling
+  Mac esistenti. Test automatici del confine backend verdi; trunk reali, webhook, audio e linea
+  attiva non sono stati configurati né collaudati. Dettagli operativi e limiti → [[Chiamate-PerX]].
+- **Pianificato post-MVP:** squillo e riconciliazione completi su iPhone e altri dispositivi,
+  identità di dispositivo con retry idempotente, identificazione/suggerimenti di sinistro,
+  abbinamento manuale e diario.
+- **TODO post-MVP:** trasferimento di una chiamata attiva iPhone ↔ Mac; trascrizione e riassunto
+  per il diario, subordinati alle verifiche privacy e di prodotto.
+- Specifica e collaudo → [[Chiamate-PerX]].
 
 ## Qualità, test e CI/CD
 
@@ -213,4 +249,4 @@ repository GitHub resta pubblico —, catena di migration non ricostruibile da z
 inferenza AI cloud server-side (l'AI funziona solo su Mac locale).
 
 ---
-Ultimo aggiornamento: 2026-11-27 (bucket Storage degli allegati Gmail; migrazione 043 e utente Chiari sul database; storage S3 predisposto; migrazioni ricostruibili da zero)
+Ultimo aggiornamento: 2026-12-02 (revisione Apple Intelligence nell'app; in precedenza: bucket Storage degli allegati Gmail, migrazione 043 e utente Chiari sul database, storage S3 predisposto, migrazioni ricostruibili da zero)

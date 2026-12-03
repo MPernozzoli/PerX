@@ -29,6 +29,10 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class AgentTokenRequest(BaseModel):
+    agent_name: Optional[str] = None
+
+
 class UserResponse(BaseModel):
     id: str
     email: str

@@ -81,6 +81,7 @@ struct IncomingCallBanner: View {
                         "/api/v1/communications/sessions/\(call.sessionId)/actions",
                         body: Body(action_type: "end")
                     ) as Resp
+                    LiteCallLog.requestSync(followUp: true)
                 }
             } label: {
                 Image(systemName: "phone.down.fill")

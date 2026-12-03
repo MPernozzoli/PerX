@@ -65,6 +65,8 @@ final class RealtimeService: NSObject, ObservableObject, URLSessionDataDelegate 
 
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         Task { @MainActor in
+            // Alla (ri)connessione dello stream si recuperano gli eventi persi nel frattempo.
+            if !self.isConnected { LiteCallLog.requestSync() }
             self.isConnected = true
             self.reconnectAttempt = 0
             self.buffer.append(data)

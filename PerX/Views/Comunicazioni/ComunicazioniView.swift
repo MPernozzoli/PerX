@@ -15,7 +15,7 @@ struct ComunicazioniView: View {
     @State private var selectedTab: Tab = .mail
     
     // State for Mail view - usa il singleton persistente
-    @ObservedObject private var mailViewModel = MailViewModel.shared
+    private let mailViewModel = MailViewModel.shared
     @State private var selectedEmail: Email?
     @State private var showingAssociationPopover = false
     @State private var emailToAssociate: Email?
@@ -47,8 +47,10 @@ struct ComunicazioniView: View {
                 return studio.whatsapp
             case .telegram:
                 return studio.telegram
-            case .chiamate, .ibrida:
+            case .chiamate:
                 return studio.chiamatePerx
+            case .ibrida:
+                return studio.chiamatePerx && studio.workflowProfile != "chiari"
             case .rubrica:
                 return studio.rubrica
             }
@@ -61,8 +63,8 @@ struct ComunicazioniView: View {
             .toolbar { toolbarContent }
             .navigationTitle("")
             // macOS incoming calls handled by IncomingCallWindowManager via IncomingCallPoller
-            .onChange(of: selectedEmail) { _, newValue in
-                handleEmailChange(newValue)
+            .onChange(of: selectedEmail?.id) { _, _ in
+                handleEmailChange(selectedEmail)
             }
             .onChange(of: selectedWhatsAppChatId) { _, newValue in
                 handleWhatsAppChatChange(newValue)
@@ -71,7 +73,6 @@ struct ComunicazioniView: View {
                 handleTabChange(newValue)
             }
             .onAppear(perform: handleOnAppear)
-            .onDisappear(perform: handleOnDisappear)
             .onReceive(NotificationCenter.default.publisher(for: .tenantSettingsChanged)) { _ in
                 studio = TenantMailSettingsService.shared.settings.studioAccess
                 if !visibleTabs.contains(selectedTab), let first = visibleTabs.first {
@@ -99,8 +100,15 @@ struct ComunicazioniView: View {
             placeholderView(for: "Telegram")
         case .chiamate:
             TelefonoCommunicationView(
+                context: CommunicationContext(
+                    tenantId: AccountClaimScope.activeTenantId.isEmpty ? "default" : AccountClaimScope.activeTenantId,
+                    claimId: nil,
+                    claimReference: nil,
+                    source: "telefono-ui"
+                ),
                 myExtension: UserProfileService.shared.currentProfile?.extensionNumber,
-                myExtensionEnabled: UserProfileService.shared.currentProfile?.extensionEnabled ?? false
+                myExtensionEnabled: UserProfileService.shared.currentProfile?.extensionEnabled ?? false,
+                onOpenClaim: { claimId, reference in openClaimFromCall(claimId: claimId, reference: reference) }
             )
         case .ibrida:
             placeholderView(for: "Ibrida")
@@ -159,20 +167,11 @@ struct ComunicazioniView: View {
     }
     
     private func handleOnAppear() {
-        if !PrincipaleViewModel.shared.isPreloaded {
-            Task.detached(priority: .userInitiated) {
-                await PrincipaleViewModel.shared.preload()
-            }
-        }
         if selectedTab == .whatsapp {
             Task {
                 await WhatsAppViewModel.shared.connect()
             }
         }
-    }
-    
-    private func handleOnDisappear() {
-        // Placeholder per cleanup futuro
     }
     
     // MARK: - Mail View Body
@@ -334,10 +333,7 @@ struct ComunicazioniView: View {
                 let emailId = email.id
                 
                 let thread = await ThreadSearchService.shared.findThread(forEmailId: emailId)
-                if Task.isCancelled {
-                    isSearching = false
-                    return
-                }
+                guard !Task.isCancelled else { return }
                 
                 cachedThread = thread
                 isSearching = false
@@ -422,6 +418,21 @@ struct ComunicazioniView: View {
         }
     }
     
+    // MARK: - Apertura sinistro dalle chiamate
+    /// Apre il sinistro collegato a una chiamata (per riferimento/numero pratica o id cloud).
+    private func openClaimFromCall(claimId: String?, reference: String?) {
+        let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
+        var predicates: [NSPredicate] = []
+        if let reference, !reference.isEmpty { predicates.append(NSPredicate(format: "riferimento == %@", reference)) }
+        if let claimId, !claimId.isEmpty { predicates.append(NSPredicate(format: "riferimento == %@", claimId)) }
+        guard !predicates.isEmpty else { return }
+        request.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: predicates)
+        request.fetchLimit = 1
+        guard let sinistro = try? viewContext.fetch(request).first else { return }
+        AppState.shared.openSinistro(sinistro)
+        AppState.shared.selectedView = "sinistri"
+    }
+
     // MARK: - Placeholder Views
     private func placeholderView(for service: String) -> some View {
         VStack(spacing: 20) {

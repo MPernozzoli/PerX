@@ -2,6 +2,7 @@
 import Foundation
 import CallKit
 import AVFAudio
+import LiveKit
 import os.log
 #if canImport(UIKit)
 import UIKit
@@ -90,27 +91,44 @@ public final class CallProviderShared: NSObject {
     public func endCall(forSession sessionId: String) {
         sessionsLock.lock()
         let uuid = activeSessions.first(where: { $0.value == sessionId })?.key
+        if let uuid { activeSessions.removeValue(forKey: uuid) }
         sessionsLock.unlock()
         guard let uuid else { return }
-        let transaction = CXTransaction(action: CXEndCallAction(call: uuid))
-        callController.request(transaction) { error in
-            if let error {
-                logger.warning("endCall(forSession:) failed: \(error.localizedDescription)")
-            }
-        }
+        provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
     }
 }
 
 extension CallProviderShared: CXProviderDelegate {
     public func providerDidReset(_ provider: CXProvider) {
         sessionsLock.withLock { activeSessions.removeAll() }
+        restoreInAppAudio()
+        Task { @MainActor in await CallSessionShared.shared.endActive() }
     }
 
     public func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         let sid: String? = sessionsLock.withLock { activeSessions[action.callUUID] }
-        action.fulfill()
-        guard let sid else { return }
-        Task { @MainActor in await self.onAnswer?(sid) }
+        guard let sid else {
+            action.fail()
+            return
+        }
+        Task { @MainActor in
+            guard CallSessionShared.shared.canStartCall, let onAnswer = self.onAnswer else {
+                action.fail()
+                return
+            }
+            do {
+                let audio = AudioManager.shared
+                audio.audioSession.isAutomaticConfigurationEnabled = false
+                try audio.setEngineAvailability(.none)
+            } catch {
+                restoreInAppAudio()
+                logger.error("Preparazione audio CallKit non riuscita: \(error.localizedDescription)")
+                action.fail()
+                return
+            }
+            action.fulfill()
+            await onAnswer(sid)
+        }
     }
 
     public func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
@@ -121,9 +139,26 @@ extension CallProviderShared: CXProviderDelegate {
     }
 
     public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        // LiveKit consumes the active AVAudioSession automatically.
+        do {
+            try audioSession.setCategory(.playAndRecord, mode: .voiceChat)
+            try AudioManager.shared.setEngineAvailability(.default)
+        } catch {
+            logger.error("Attivazione audio CallKit non riuscita: \(error.localizedDescription)")
+        }
     }
 
-    public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {}
+    public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        restoreInAppAudio()
+    }
+
+    private func restoreInAppAudio() {
+        let audio = AudioManager.shared
+        audio.audioSession.isAutomaticConfigurationEnabled = true
+        do {
+            try audio.setEngineAvailability(.default)
+        } catch {
+            logger.error("Ripristino audio non riuscito: \(error.localizedDescription)")
+        }
+    }
 }
 #endif

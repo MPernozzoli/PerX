@@ -128,7 +128,7 @@ struct StimaEngineTests {
         x.garanzie[0].franchigia = 100
         x.garanzie[0].massimale = 0
         x.beni[0].voci = [VoceInput(id: "s", descrizione: "split", valoreUnitario: 2250)]
-        x.riparto1910 = Riparto1910Input(altrePolizze: [AltraPolizzaInput(compagnia: "Linear", polizza: "40150247", indennizzoVirtuale: 2000)])
+        x.riparto1910 = Riparto1910Input(altrePolizze: [AltraPolizzaInput(compagnia: "Linear", polizza: "12345678", indennizzoVirtuale: 2000)])
         let r = try StimaEngine.calcola(x)
         #expect(r.totali.liquidabile == d("1165.66"))
         #expect(r.riparto1910?.righe.first?.importo == d("-1084.34"))

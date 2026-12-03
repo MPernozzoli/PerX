@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.chiari_stima import hash_economico, liquidabile_di, workflow_reclaim
@@ -27,6 +27,7 @@ from app.domain.regia_scala import (
     livello,
     risorsa_libera,
 )
+from app.domain.chiari_states import CHIARI_TO_PERX, perx_state
 from app.models.claim import Claim
 from app.models.process_job import ProcessJob
 from app.models.regia import (
@@ -86,7 +87,7 @@ class RegiaService:
                 and workflow.manual_state_at >= job.started_at
             ):
                 raise RegiaError("Il perito ha scelto lo stato dopo l'inizio del lavoro")
-        claim.stato_corrente = code
+        _write_state(claim, workflow, code)
         if code == "CHIUSO" and claim.closed_at is None:
             claim.closed_at = _now()
         if source == "perito":
@@ -174,6 +175,16 @@ class RegiaService:
         revision = await _revision(db, tenant_id, revision_id)
         if revision.approved_at is not None:
             return revision
+        # Vale solo l'ultima stima: una revisione già sostituita non si approva più.
+        latest = (
+            await db.execute(
+                select(func.max(ClaimEstimateRevision.revision_number)).where(
+                    ClaimEstimateRevision.claim_id == revision.claim_id
+                )
+            )
+        ).scalar_one_or_none()
+        if revision.superseded_at is not None or (latest is not None and revision.revision_number < latest):
+            raise RegiaError("Revisione superata: va approvata l'ultima stima")
         revision.approved_at = _now()
         revision.approved_by_user_id = user.id
         revision.inherited_from_revision_id = None
@@ -382,8 +393,15 @@ class RegiaService:
         tenant_id: str,
         worker_id: str,
         mac_idle: bool = False,
+        supported_job_types: list[str] | None = None,
+        supported_model_levels: list[str] | None = None,
+        supported_resources: list[str] | None = None,
     ) -> ProcessJob | None:
         now = _now()
+        # Un solo lease alla volta per studio: il conteggio delle risorse occupate e la scelta
+        # del lavoro vedono lo stesso stato, quindi «un solo Chrome» vale anche con più worker.
+        # Il lock dura fino al commit della richiesta, ed è valido anche dietro PgBouncer.
+        await _serialize_leases(db, tenant_id)
         expired = (
             await db.execute(
                 select(ProcessJob).where(
@@ -399,6 +417,8 @@ class RegiaService:
             stale.status = "pending"
             stale.lease_owner = None
             stale.lease_expires_at = None
+        if expired:
+            await db.flush()
         busy_rows = (
             await db.execute(
                 select(ProcessJob.resource).where(
@@ -412,16 +432,23 @@ class RegiaService:
         for (resource,) in busy_rows:
             key = resource or ""
             busy[key] = busy.get(key, 0) + 1
+        query = select(ProcessJob).where(
+            ProcessJob.tenant_id == tenant_id,
+            ProcessJob.status == "pending",
+            ProcessJob.phase.is_not(None),
+            ProcessJob.available_at <= now,
+        )
+        # Il worker dichiara cosa sa fare: i lavori che non può eseguire non entrano nemmeno
+        # nella selezione (e non occupano le prime posizioni).
+        if supported_job_types is not None:
+            query = query.where(ProcessJob.job_type.in_(supported_job_types))
+        if supported_model_levels is not None:
+            query = query.where(func.coalesce(ProcessJob.model_level, "L0").in_(supported_model_levels))
+        if supported_resources is not None:
+            query = query.where(func.coalesce(ProcessJob.resource, "nessuna").in_(supported_resources))
         pending = (
             await db.execute(
-                select(ProcessJob)
-                .where(
-                    ProcessJob.tenant_id == tenant_id,
-                    ProcessJob.status == "pending",
-                    ProcessJob.phase.is_not(None),
-                    ProcessJob.available_at <= now,
-                )
-                .order_by(ProcessJob.priority.desc(), ProcessJob.created_at.asc())
+                query.order_by(ProcessJob.priority.desc(), ProcessJob.created_at.asc()).limit(LEASE_SCAN_LIMIT)
             )
         ).scalars().all()
         job = next(
@@ -574,6 +601,13 @@ class RegiaService:
         return list(result.scalars().all())
 
     @staticmethod
+    async def get_job(db: AsyncSession, tenant_id: str, job_id: str) -> ProcessJob | None:
+        result = await db.execute(
+            select(ProcessJob).where(ProcessJob.tenant_id == tenant_id, ProcessJob.id == job_id)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
     async def profile(db: AsyncSession, tenant: Tenant) -> dict:
         from app.domain.tenant_capabilities import capabilities_for, workflow_profile
 
@@ -643,9 +677,32 @@ async def _open_job(db: AsyncSession, tenant_id: str, claim_id: str, job_id: str
     ).scalar_one_or_none()
 
 
+LEASE_SCAN_LIMIT = 200
+
+
+async def _serialize_leases(db: AsyncSession, tenant_id: str) -> None:
+    """Lock advisory a livello di transazione, solo su PostgreSQL (altrove non serve)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"regia_lease:{tenant_id}"})
+
+
+def _write_state(claim: Claim, workflow: ClaimWorkflow, code: str) -> None:
+    """Scrive insieme lo stato PerX e il codice del tenant, senza toccare la scelta manuale."""
+    workflow.tenant_state_code = code
+    if code in CHIARI_TO_PERX:
+        claim.stato_corrente, claim.stato_substati = perx_state(code)
+    else:
+        claim.stato_corrente = code
+
+
 async def _owned_job(db: AsyncSession, tenant_id: str, job_id: str, worker_id: str) -> ProcessJob:
-    job = await db.get(ProcessJob, job_id)
-    if job is None or job.tenant_id != tenant_id or job.status != "processing" or job.lease_owner != worker_id:
+    result = await db.execute(
+        select(ProcessJob).where(ProcessJob.id == job_id, ProcessJob.tenant_id == tenant_id).with_for_update()
+    )
+    job = result.scalar_one_or_none()
+    if (job is None or job.status != "processing" or job.lease_owner != worker_id
+            or job.lease_expires_at is None or job.lease_expires_at <= _now()):
         raise RegiaError("Lavoro non in carico a questo worker")
     return job
 
@@ -664,7 +721,9 @@ async def _apply_review_state(db: AsyncSession, job: ProcessJob) -> None:
         and workflow.manual_state_at >= job.started_at
     ):
         return
-    claim.stato_corrente = "da_revisionare"
+    # L'esito Chiari del lavoro (DAL_PERITO, STIMA_DA_RIVEDERE, CHIUSURA_DA_RIVEDERE) si conserva:
+    # per PerX sono tutti «da revisionare», per il cruscotto del tenant no.
+    _write_state(claim, workflow or await _workflow(db, claim), job.outcome or esito_fase(job.phase))
 
 
 async def _max_proposed_amount(db: AsyncSession, claim_id: str) -> Decimal | None:

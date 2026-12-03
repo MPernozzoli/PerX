@@ -10,16 +10,28 @@ final class AuthStore: ObservableObject {
     @Published var myExtension: String?
     @Published var myExtensionEnabled: Bool = false
     @Published var tenantId: String?
+    @Published var userId: String?
     @Published var roles: [String] = []
 
     var isCATUser: Bool {
         roles.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.contains("cat")
     }
 
+    // Identita dell'ultimo profilo caricato: permette di riaprire subito la cache del call log
+    // (anche offline) senza aspettare `/profiles/me`. Rimossa al logout.
+    private static let cachedUserKey = "lite_profile_user_id"
+    private static let cachedTenantKey = "lite_profile_tenant_id"
+
     init() {
         self.isAuthenticated = APIClient.shared.isLoggedIn
         self.email = APIClient.shared.userEmail
         if isAuthenticated {
+            if let uid = UserDefaults.standard.string(forKey: Self.cachedUserKey) {
+                let tid = UserDefaults.standard.string(forKey: Self.cachedTenantKey)
+                self.userId = uid
+                self.tenantId = tid
+                LiteCallLog.configure(userId: uid, tenantId: tid)
+            }
             Task { await refreshProfile() }
         }
     }
@@ -45,6 +57,11 @@ final class AuthStore: ObservableObject {
         await CallSessionShared.shared.endActive()
         await PushDispatcher.shared.unregisterAll()
         APIClient.shared.clearSession()
+        LiteCallLog.reset()
+        UserDefaults.standard.removeObject(forKey: Self.cachedUserKey)
+        UserDefaults.standard.removeObject(forKey: Self.cachedTenantKey)
+        self.userId = nil
+        self.tenantId = nil
         self.email = nil
         self.displayName = nil
         self.myExtension = nil
@@ -58,7 +75,12 @@ final class AuthStore: ObservableObject {
             let me: MeProfileDTO = try await APIClient.shared.get("/api/v1/profiles/me")
             self.myExtension = me.extension_number
             self.myExtensionEnabled = me.extension_enabled ?? false
+            guard isAuthenticated else { return }   // logout avvenuto durante la richiesta
             self.tenantId = me.tenant_id
+            self.userId = me.id
+            UserDefaults.standard.set(me.id, forKey: Self.cachedUserKey)
+            UserDefaults.standard.set(me.tenant_id, forKey: Self.cachedTenantKey)
+            LiteCallLog.configure(userId: me.id, tenantId: me.tenant_id)
             self.roles = me.roles ?? []
             let full = [me.first_name, me.last_name]
                 .compactMap { $0?.trimmingCharacters(in: .whitespaces) }

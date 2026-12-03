@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.claim_status import ClaimStatus, SOLLECITABLE_STATES, SOLLECITO_THRESHOLD
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import BackgroundSessionLocal as AsyncSessionLocal
 from app.models.automation import AutomationTriggerState
 from app.models.case_task import CaseTask
 from app.models.claim import Claim

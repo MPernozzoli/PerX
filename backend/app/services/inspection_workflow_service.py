@@ -16,7 +16,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import BackgroundSessionLocal as AsyncSessionLocal
 from app.models.claim import Claim
 from app.models.claim_event import ClaimEvent
 from app.models.inspection import (

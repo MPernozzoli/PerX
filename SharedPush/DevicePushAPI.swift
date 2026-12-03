@@ -19,19 +19,28 @@ public protocol DevicePushAPI {
     /// Targets that don't support voice calling can return nil.
     func mintLiveKitToken(sessionId: String) async throws -> PushLiveKitToken?
 
+    /// Atomically answer the incoming call and return the winning device's token.
+    func answerIncomingCall(sessionId: String) async throws -> PushLiveKitToken?
+
     /// Acknowledge to backend that a call session was answered/ended/etc.
     func acknowledgeSessionAction(sessionId: String, actionType: String) async throws
+}
+
+public extension DevicePushAPI {
+    func answerIncomingCall(sessionId: String) async throws -> PushLiveKitToken? { nil }
 }
 
 public struct PushLiveKitToken {
     public let token: String
     public let url: String
     public let roomName: String
+    public let isPSTN: Bool
 
-    public init(token: String, url: String, roomName: String) {
+    public init(token: String, url: String, roomName: String, isPSTN: Bool = false) {
         self.token = token
         self.url = url
         self.roomName = roomName
+        self.isPSTN = isPSTN
     }
 }
 

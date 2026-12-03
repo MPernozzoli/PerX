@@ -130,6 +130,9 @@ class CommunicationLiveKitTokenResponse(BaseModel):
     session_id: str
     call_id: Optional[str] = None
     display_name: Optional[str] = None
+    # Lets the client apply SIP-specific lifecycle behaviour without treating
+    # ordinary WebRTC voice/video calls as PSTN calls.
+    is_pstn: bool = False
 
 
 class CommunicationIncomingCallResponse(BaseModel):
@@ -171,6 +174,9 @@ class ProviderWebhookResponse(BaseModel):
 
 class CommunicationSessionActionRequest(BaseModel):
     action_type: CommunicationNotificationActionType
+    # Stable per-installation opaque identifier. It is an answer lease key, not
+    # an authentication credential; the authenticated user is still checked.
+    device_id: Optional[str] = Field(default=None, min_length=16, max_length=128)
 
 
 class CommunicationSessionActionResponse(BaseModel):

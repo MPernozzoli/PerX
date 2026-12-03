@@ -40,7 +40,19 @@ final class LitePushAPI: DevicePushAPI {
             "/api/v1/communications/sessions/\(sessionId)/livekit-token",
             body: EmptyBody()
         )
-        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name)
+        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name, isPSTN: resp.is_pstn ?? false)
+    }
+
+    @MainActor
+    func answerIncomingCall(sessionId: String) async throws -> PushLiveKitToken? {
+        struct Response: Decodable { let livekit_token: LiveKitTokenDTO? }
+        let response: Response = try await APIClient.shared.post(
+            "/api/v1/communications/sessions/\(sessionId)/actions",
+            body: CallSessionAction(action_type: "answer")
+        )
+        return response.livekit_token.map {
+            PushLiveKitToken(token: $0.token, url: $0.livekit_url, roomName: $0.room_name, isPSTN: $0.is_pstn ?? false)
+        }
     }
 
     @MainActor

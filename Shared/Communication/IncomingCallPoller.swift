@@ -34,6 +34,12 @@ final class IncomingCallPoller: ObservableObject {
         timer = nil
     }
 
+    /// Controllo immediato (eventi realtime `incoming_call` / `call_ended` / `call_log_changed`,
+    /// app che torna attiva, rete ripristinata): non aspetta il prossimo tick.
+    func refreshNow() {
+        Task { await poll() }
+    }
+
     private func poll() async {
         do {
             let response = try await CommunicationStartService.shared.fetchIncomingCalls()
@@ -54,13 +60,16 @@ final class IncomingCallPoller: ObservableObject {
                     claimContext: nil
                 )
             }
-            // Prune sessions no longer active
+            // Prune sessions no longer active (answered/ended by another client or caller hung up)
             let activeIds = Set(response.items.map(\.sessionId))
-            if !seenSessions.subtracting(activeIds).isEmpty {
-                // Sessions that disappeared — dismiss incoming window if still showing
+            let vanished = seenSessions.subtracting(activeIds)
+            if !vanished.isEmpty {
+                for sessionId in vanished {
+                    CommunicationNotificationService.shared.removeIncomingCallNotification(sessionId: sessionId)
+                }
                 #if os(macOS)
-                if !activeIds.contains(where: { seenSessions.contains($0) }) {
-                    IncomingCallWindowManager.shared.dismiss()
+                for sessionId in vanished {
+                    IncomingCallWindowManager.shared.dismiss(sessionId: sessionId)
                 }
                 #endif
                 RingbackPlayer.shared.stop()

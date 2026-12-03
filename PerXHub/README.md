@@ -152,7 +152,7 @@ L'Hub utilizza un **ID utente univoco** (`user_id`) per identificare gli utenti 
 user_id = local-part dell'email
 ```
 
-**Esempio:** per `massimo.pernozzoli@dominio.it` → `user_id = massimo.pernozzoli`
+**Esempio:** per `utente@dominio.it` → `user_id = massimo.pernozzoli`
 
 ### Utilizzo nei servizi
 

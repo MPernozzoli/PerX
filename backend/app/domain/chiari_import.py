@@ -11,6 +11,8 @@ from typing import Any
 from app.domain.chiari_stima import hash_calcolo, hash_economico, liquidabile_di
 from app.domain.chiari_states import perx_state
 
+VITTORIA_ASSICURAZIONI = "Vittoria Assicurazioni S.p.A."
+
 
 def _decimal(value: Any) -> Decimal | None:
     if value is None or value == "":
@@ -32,6 +34,19 @@ def claim_id_for(tenant_id: str, riferimento: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"perx:{tenant_id}:chiari:{riferimento}"))
 
 
+def vittoria_company_id_for(tenant_id: str) -> str:
+    """ID stabile della voce di rubrica usata dalle pratiche Chiari."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"perx:{tenant_id}:compagnia:vittoria"))
+
+
+def canonical_company_name(value: Any) -> str:
+    """Normalizza solo le varianti attestate nell'archivio Chiari."""
+    name = _text(value)
+    if not name or "vittoria" in name.lower():
+        return VITTORIA_ASSICURAZIONI
+    return name
+
+
 def map_claim(tenant_id: str, raw: dict) -> dict[str, Any]:
     riferimento = _text(raw.get("rif_chiari")) or _text(raw.get("rif"))
     if not riferimento:
@@ -42,14 +57,19 @@ def map_claim(tenant_id: str, raw: dict) -> dict[str, Any]:
         nome = assicurato.get("nome") or assicurato.get("denominazione")
     stato = _text(raw.get("stato")) or "DA_LAVORARE"
     slug, substati = perx_state(stato, _current_agent(raw))
+    atti = _atti(raw)
+    data_incarico = _text(raw.get("data_incarico"))
+    stato_da = raw.get("stato_da")
     return {
         "id": claim_id_for(tenant_id, riferimento),
         "tenant_id": tenant_id,
         "external_ref": riferimento,
         "numero_sinistro": _text(raw.get("numero")) or _text(raw.get("numero_sinistro")) or _text(raw.get("n_compagnia")),
-        "compagnia": _text(raw.get("compagnia")) or "Vittoria",
+        "compagnia": canonical_company_name(raw.get("compagnia")),
+        "compagnia_id": vittoria_company_id_for(tenant_id) if canonical_company_name(raw.get("compagnia")) == VITTORIA_ASSICURAZIONI else None,
         "stato_corrente": slug,
         "chiari_stato": stato,
+        "state_changed_at": _text(stato_da.get("data")) if isinstance(stato_da, dict) else None,
         "substati": substati,
         "nome_assicurato": _text(nome),
         "numero_polizza": _text(raw.get("polizza")) or _text(raw.get("numero_polizza")) or _text(raw.get("polizza_n")),
@@ -59,7 +79,12 @@ def map_claim(tenant_id: str, raw: dict) -> dict[str, Any]:
         "liquidato": _importo(raw, ("danno_liquidato", "importo_atto"), ("liquidabile",)),
         "danno_accertato": _importo(raw, ("danno_accertato", "importo_danno_accertato"), ("danno_accertato",)),
         "data_sinistro": _text(raw.get("data_evento") or raw.get("data_sinistro")),
-        "data_incarico": _text(raw.get("data_incarico")),
+        "data_incarico": data_incarico,
+        # Non inventare una data di assegnazione quando la fonte non la riporta.
+        "data_assegnazione": _text(raw.get("data_assegnazione")),
+        "data_invio_atto": _latest_atto_date(atti, "sent_at"),
+        "data_ritorno_atto": _latest_atto_date(atti, "signed_at"),
+        "data_revoca": _text(raw.get("data_revoca")),
         "closed_at": _text(raw.get("data_chiusura")) if stato == "CHIUSO" else None,
         "workflow": {
             "salesforce_id": _text(raw.get("id_salesforce") or raw.get("sf_id")),
@@ -77,7 +102,7 @@ def map_claim(tenant_id: str, raw: dict) -> dict[str, Any]:
         },
         "events": _events(raw),
         "revisions": _revisions(raw),
-        "atti": _atti(raw),
+        "atti": atti,
         "groups": _groups(riferimento, raw),
     }
 
@@ -221,6 +246,12 @@ def _atti(raw: dict) -> list[dict[str, Any]]:
             }
         )
     return atti
+
+
+def _latest_atto_date(atti: list[dict[str, Any]], key: str) -> str | None:
+    """Le date Chiari sono ISO-8601, quindi l'ordinamento lessicale è stabile."""
+    dates = [value for atto in atti if (value := _text(atto.get(key)))]
+    return max(dates) if dates else None
 
 
 def _groups(riferimento: str, raw: dict) -> list[dict[str, Any]]:

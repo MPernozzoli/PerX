@@ -164,7 +164,7 @@ async def link_email_to_claim(
         select(Email).where(
             Email.id == email_id,
             Email.tenant_id == current_user.tenant_id,
-        )
+        ).with_for_update()
     )
     email = email_result.scalar_one_or_none()
     if not email:
@@ -182,6 +182,8 @@ async def link_email_to_claim(
         )
     )
     if existing.scalar_one_or_none():
+        _mark_primary_claim_link(email, claim.external_ref or claim.id, "manuale")
+        await db.commit()
         return {"status": "already_linked", "claim_id": claim.id, "email_id": email.id}
 
     link = EmailClaimLink(
@@ -193,6 +195,7 @@ async def link_email_to_claim(
         created_by=payload.created_by,
     )
     db.add(link)
+    _mark_primary_claim_link(email, claim.external_ref or claim.id, "manuale")
     await EmailRoutingService.reroute_disabled_user_email(db, email, claim_ids=[claim.id])
     db.add(
         ClaimEvent(
@@ -207,3 +210,16 @@ async def link_email_to_claim(
     )
     await db.commit()
     return {"status": "linked", "claim_id": claim.id, "email_id": email.id}
+
+
+def _mark_primary_claim_link(email: Email, reference: str, match: str) -> None:
+    """Mantiene compatibili i client che espongono ancora `raw_headers`."""
+    try:
+        metadata = json.loads(email.raw_headers or "{}")
+    except json.JSONDecodeError:
+        metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    metadata["sinistroRef"] = reference
+    metadata["match"] = match
+    email.raw_headers = json.dumps(metadata)

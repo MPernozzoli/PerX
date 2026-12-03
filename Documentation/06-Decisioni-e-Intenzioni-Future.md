@@ -1,6 +1,6 @@
 ---
 tags: [perx, decisioni, adr]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Decisioni architetturali e intenzioni di sviluppo future
@@ -21,6 +21,121 @@ Motivazione: ...
 ```
 
 ---
+
+## 2026-12-02 — Esito del rifiuto di una chiamata PSTN
+
+L’utente ha rimandato la gestione dell’esito mostrato al chiamante quando PerX rifiuta una chiamata in ingresso. Il TODO in [[Chiamate-PerX]] prevede di confrontare le risposte SIP di LiveKit e DIDWW e valutare la segnalazione come occupato.
+
+## 2026-12-02 — Ricezione delle chiamate PerX Voice su iOS
+
+L'utente ha esteso il perimetro alle chiamate iOS sia in entrata sia in uscita. In ingresso, PushKit deve risvegliare l'app e CallKit deve mostrare la schermata nativa anche con iPhone bloccato. Il collaudo richiede una build firmata e la consegna APNs sul dispositivo.
+
+L'utente ha chiesto di abilitare anche la ricezione su iOS. Riutilizzare PushKit e CallKit e ottenere l'accesso alla stanza con l'azione Rispondi. La prova su iPhone dovrà verificare squillo, risposta e audio bidirezionale anche con schermo bloccato.
+
+## 2026-12-02 — Primo MVP PerX Voice macOS con DIDWW mediato da LiveKit
+
+Contesto: l'utente ha chiesto di progettare e realizzare un primo MVP per effettuare e ricevere
+chiamate nell'app Mac, partendo dalla specifica DIDWW/LiveKit già conservata nel vault.
+
+Decisione: il backend PerX è l'unico confine PSTN. Un numero assegnato persistente associa tenant,
+utente e ID opachi dei trunk LiveKit; il client invia soltanto la destinazione. L'outbound crea un
+partecipante SIP LiveKit lato server e l'inbound deriva il tenant dal DID/trunk contenuto in un
+webhook LiveKit verificato sul corpo raw. DIDWW e le sue credenziali restano esterni ai client e
+al database PerX. L'MVP registra chiamate/stati, usa la finestra Mac e il polling già presenti e
+chiude il partecipante SIP quando l'utente termina la chiamata.
+
+Attuazione: aggiunti migrazione `045_perx_voice_pstn_mvp`, SDK `livekit-api`, servizio PSTN,
+webhook LiveKit firmato, provisioning idempotente Chiari, validazione E.164/policy Italia e
+arbitraggio condizionale della prima risposta. I test automatici del confine backend sono verdi.
+Non sono stati creati/modificati trunk o dispatch rule, eseguiti deploy o chiamate reali.
+
+Intenzione successiva: prima attivazione controllata con webhook e test dispositivo/linea reali;
+poi identità di dispositivo e retry idempotente, supporto iOS, DTMF, trasferimento, associazione
+al sinistro e diario. Riferimento operativo e criteri di collaudo → [[Chiamate-PerX]].
+
+## 2026-12-02 — Migrazione Chiari e Regia globale
+
+Contesto: l'utente conferma il tenant `chiari` e l'unico utente
+`perito@studio.example`, e richiede di completare il flusso proveniente da
+`sinistri chiari`, risolvere filtri, consuntivo e associazioni mail e riconoscere Vittoria.
+
+Intenzione: estendere a tutta PerX la collaborazione tra agenti esterni e la Regia interna,
+con Apple Intelligence sul dispositivo per i compiti adatti, seguendo il modello della repo
+Chiari. L'esecuzione di azioni su sistemi esterni e le decisioni economiche restano soggette
+alle protezioni e all'approvazione del perito previste in [[Regia-Agenti-e-Tenant-Chiari]];
+il piano documentato distingue quanto già disponibile da quanto ancora da implementare.
+
+Attuazione del 2026-12-02: sincronizzazione incrementale Chiari validata con rollback e poi
+applicata al database PerX: 36 pratiche nuove e 57 stati sorgente più recenti, salvaguardando
+le scelte manuali e gli aggiornamenti PerX successivi. Verificati 309 sinistri, 258 chiusi,
+180 date di invio atto e 108 date di ritorno; Vittoria è presente in rubrica e associata a
+308 pratiche (una è AXA). Un ricalcolo dei legami Gmail ha aggiunto 28 associazioni; 240 mail
+restano senza corrispondenza. Il backend modificato non è ancora distribuito su Render.
+
+## 2026-12-02 — Telefonia DIDWW/LiveKit e gestione chiamate unificata
+
+Contesto: estendere le chiamate LiveKit esistenti alla rete telefonica per il tenant Chiari,
+portando interlocutore, sinistro e diario nella stessa UI. Implementazione nuova non avviata.
+
+Decisione: un solo flusso di squillo e risposta per voce interna, video interno e PSTN inbound.
+Il primo dispositivo che risponde acquisisce la chiamata; gli altri smettono di squillare e
+mostrano «Risposta su un altro dispositivo». Identificare il contatto e proporre un sinistro
+non equivale ad associare la chiamata. Consentire l'abbinamento anche a posteriori e una nota
+manuale sul contenuto; creare un'unica voce nel diario solo dopo un abbinamento effettivo.
+
+Intenzione post-MVP: trasferimento iPhone ↔ Mac nella stessa sessione senza interrompere SIP o
+creare un secondo log. Apple Handoff può aprire la UI; PerX coordina il cambio. Trascrizione e
+riassunto AI sono separati e subordinati alle verifiche privacy. Specifica → [[Chiamate-PerX]].
+
+## 2026-12-02 — Apple Intelligence: un solo percorso generativo verificabile
+
+Contesto: il riquadro «In sintesi» mostrava al perito un messaggio di fallback che ripeteva il
+prompt e affermava erroneamente che Apple Intelligence richiedesse un dispositivo compatibile,
+pur essendo disponibile sul Mac. Il problema non era il target (macOS 26 e SDK corrente), ma il
+codice: dichiarava disponibile il provider anche senza Foundation Models e sostituiva in silenzio
+la generazione con euristiche `NaturalLanguage`.
+
+Decisione: ogni risposta presentata come Apple Intelligence passa da `AppleAIService` e da
+`SystemLanguageModel.availability`; una sessione Foundation Models è creata per richiesta,
+senza transcript condiviso. Riassunti e riscritture usano guardrail di trasformazione testuale;
+il contenuto operativo è trattato come dato delimitato. La Dashboard non cambia provider senza
+dirlo: se la generazione fallisce usa un riepilogo locale esplicitamente indicato. Le
+Impostazioni mostrano lo stato effettivo e la causa dell'eventuale indisponibilità.
+
+Intenzione: completare la verifica manuale su hardware con Apple Intelligence attiva e, se
+necessario, calibrare i prompt per qualità e latenza prima di considerare chiuso il riesame
+dell'intera esperienza IA dell'app.
+
+## 2026-12-02 — Caricamento email su richiesta in Comunicazioni
+Nelle caselle standard, ogni riga visibile senza corpo poteva richiedere un download per
+costruire l'anteprima. Il download ora parte dal dettaglio. Il cambio casella usa le intestazioni
+in memoria e la selezione usa l'ID del messaggio. I filtri delle caselle elaborano copie dei dati
+in background. L'accesso a Principale continua a usare il contesto Core Data della vista per
+leggere i thread. Dettagli in [[Comunicazioni]].
+
+## 2026-12-02 — Meno lavoro sul thread principale in Dashboard e Sinistri
+La Dashboard ricalcola gli slot giornalieri su valori trasferibili in background. Le priorità
+delle task scadute sono calcolate sulla copia usata per l'anteprima, così aprire la pagina non
+pubblica modifiche al gestore dei task. I risultati della Dashboard vengono scartati quando la
+vista scompare o parte un aggiornamento più recente. La ripianificazione settimanale salva e
+pubblica una volta per passaggio, eliminando la codifica JSON ripetuta per ogni task.
+Il fetch delle revoche avviene solo nel
+dettaglio e include i soli riferimenti dell'evento, sempre con il filtro account e tenant.
+La lista Sinistri applica quel filtro dalla prima lettura e condivide il risultato fra il controllo
+di lista vuota e la tabella. La scansione di riordino della cartella Claims parte una volta per
+processo in background.
+
+## 2026-12-02 — Sidebar macOS nativa con una sola pagina montata
+Contesto: il tentativo del 2026-11-27 di evitare il costo della vista `SinistriView` sempre
+attiva aveva sostituito la sidebar con un `HStack` manuale. L'app perdeva così il comportamento
+nativo macOS della sidebar (ridimensionamento, comandi di sistema e toggle) e il passaggio fra
+sezioni restava percepito come lento per un passaggio intermedio allo scheletro.
+Decisione: `ContentView` usa `NavigationView`, che era già stabile nel progetto, con una `List`
+selezionabile e un solo dettaglio costruito dalla selezione corrente. Il toggle invia l'azione
+`NSSplitViewController.toggleSidebar(_:)` lungo la responder chain. Non si usa
+`NavigationSplitView`, noto per il crash `EXC_BAD_ACCESS` all'avvio.
+Motivazione: ripristinare la UX macOS senza reintrodurre l'istanza permanente di `SinistriView`
+né il doppio passaggio di layout della pagina vuota.
 
 ## 2026-11-27 — Piano di intervento aggiornato per Chiari/Regia
 Contesto: dopo la revisione dei commit `17fe7bb`…`0e87d10` (voce qui sotto), il piano
@@ -69,7 +184,7 @@ Punti trovati (da correggere, non ancora corretti):
 ## 2026-11-27 — Elenco file vault senza pratica: lista vuota
 Contesto: il Mac, a ogni sync, chiede `GET /api/v1/hub/vault/sinistri/{ref}/files` per ogni
 pratica locale ancora aperta. I riferimenti `2508006` sono l’anno 2025 a 7 cifre. Nel database
-ci sono solo i riferimenti `26-577242` … `26-611917` (e i demo `GEN-…`). La route rispondeva 404.
+ci sono solo i riferimenti `26-100001` … `26-199999` (e i demo `GEN-…`). La route rispondeva 404.
 Decisione: se la pratica non c’è, l’elenco file è `[]`. Upload, stato cartella e creazione
 restano 404: non si inventa una pratica.
 Motivazione: l’Hub storico elencava i file del riferimento e, se non ce n’erano, restituiva
@@ -247,7 +362,7 @@ Motivazione: due studi sulla stessa macchina non possono mescolare le pratiche.
 
 ## 2026-11-27 — La sessione Chiari non mostra i sinistri dell'altro account
 Contesto: sul Mac la lista Sinistri legge l'archivio locale, condiviso fra gli account aperti
-su quella macchina. Entrando con `massimo.pernozzoli@chiarisrl.it` comparivano le pratiche
+su quella macchina. Entrando con `perito@studio.example` comparivano le pratiche
 dell'altro tenant.
 Decisione: con l'account Chiari la lista mostra solo le pratiche di quella mail. Le pratiche
 Chiari arrivano dal server e restano segnate con quella mail. L'altro account non le vede.
@@ -261,7 +376,7 @@ Contesto: la sincronizzazione Gmail collegava la mail solo se nel testo c'era il
 Decisione: l'abbinamento è in cascata e si ferma al primo livello che trova una pratica.
 1. Riferimento interno `YY-NNNNNN` (`claims.external_ref`).
 2. Numero sinistro compagnia (`claims.numero_sinistro`, anche nella forma senza l'`1.` iniziale,
-   per esempio `825.26.00637` oltre a `1.825.26.00637`).
+   per esempio `825.26.00637` oltre a `1.000.26.00001`).
 3. Nome assicurato, solo se nel testo c'è un solo nominativo di quella lunghezza. Se due pratiche
    hanno lo stesso nome, la mail si collega a entrambe.
 Motivazione: è l'ordine con cui lo studio riconosce la pratica. Il riferimento vince sul numero
@@ -272,7 +387,7 @@ Contesto: l'app Mac chiama `https://api.perx.it`. Il bottone «Accedi con Google
 `Not Found` perché `POST /api/v1/auth/google/session` esisteva solo nel codice locale.
 Decisione: la posta del tenant Chiari la sincronizza il backend, non l'app. All'accesso Google
 si conserva il token della casella e parte il recupero di posta in arrivo e inviata, poi le mail
-nuove tramite `history.list`. Il riferimento `26-602322` nel testo collega la mail alla pratica.
+nuove tramite `history.list`. Il riferimento `26-123456` nel testo collega la mail alla pratica.
 Gli allegati fino a 15 MB vanno su Supabase Storage. L'invio dall'app, se la casella Gmail è
 collegata, parte da Gmail e non da Resend. Il rinnovo del token richiede sul server le variabili
 `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET`, gli stessi valori già messi nel
@@ -282,23 +397,23 @@ Chiari, il server continua a interrogare Gmail circa ogni 90 secondi.
 Motivazione: senza la rotta pubblicata l'accesso non può funzionare, e senza sync sul server
 la posta vecchia e nuova non arriva in PerX.
 
-## 2026-11-27 — Riferimento Chiari `26-602322` e import delle pratiche
-Contesto: tutte le 273 pratiche locali usano il riferimento `anno-sei cifre` (es. `26-602322`).
+## 2026-11-27 — Riferimento Chiari `26-123456` e import delle pratiche
+Contesto: tutte le 273 pratiche locali usano il riferimento `anno-sei cifre` (es. `26-123456`).
 L'import dell'app accettava solo 7 cifre consecutive.
 Decisione: il riferimento si conserva così com'è, in `claims.external_ref`. Il validatore accetta
-sia le 7 cifre sia `26-602322`, e lo stesso formato si riconosce in mail e nei nomi cartella.
+sia le 7 cifre sia `26-123456`, e lo stesso formato si riconosce in mail e nei nomi cartella.
 Le 273 pratiche sono sul tenant `chiari`. I documenti dei dossier non sono stati copiati.
 Motivazione: è il numero con cui lo studio identifica la pratica; non va schiacciato sulle 7 cifre.
 
 ## 2026-11-27 — Migrazione 043 applicata e utente Chiari creato
 Contesto: l'utente ha chiesto di applicare le migrazioni e creare l'accesso Google.
 Esito: il database è a `043_chiari_regia`. Il tenant `chiari` esiste, con l'utente
-`massimo.pernozzoli@chiarisrl.it` (senza password: entra con Google), dominio ammesso
-`chiarisrl.it`, portale e Cat Dispatcher spenti, 14 stati e 34 regole.
+`perito@studio.example` (senza password: entra con Google), dominio ammesso
+`studio.example`, portale e Cat Dispatcher spenti, 14 stati e 34 regole.
 Motivazione: senza la riga utente il bottone «Accedi con Google» rifiuta la mail.
 
 ## 2026-11-26 — Accesso Chiari: Google Workspace interno, client web su Supabase
-Contesto: il perito del tenant Chiari è `massimo.pernozzoli@chiarisrl.it`. Ha creato su Google
+Contesto: il perito del tenant Chiari è `perito@studio.example`. Ha creato su Google
 Workspace Chiari, uso interno, un client OAuth di tipo applicazione web, pensando a un bottone
 «Accedi con Google» che apre Safari, riceve il token e lo tiene nel portachiavi, senza rifare
 l'accesso a ogni apertura.
@@ -1060,5 +1175,136 @@ Da verificare (non toccato): `aps-environment` e `com.apple.developer.aps-enviro
 nello stesso file perché il target è multipiattaforma; se compaiono errori analoghi su macOS
 valutare di tenere solo la chiave `com.apple.developer.*`. Vedi [[PerX-App-Principale]].
 
+## 2026-12-03 — Isolamento DB tra telefonia in tempo reale e sync Gmail
+Contesto: sui log Render comparivano `QueryCanceledError` su `mailboxes ... FOR UPDATE` e
+`QueuePool limit of size 5 overflow 10 ... timeout 30`, in concomitanza coi fallimenti delle chiamate
+PSTN inbound. Cause trovate nel codice: (1) `accept_push` teneva `FOR UPDATE` sulla mailbox e una
+connessione per l'intera sync, comprese le chiamate HTTP a Gmail/Storage (minuti); (2) più push
+duplicati sulla stessa mailbox si accodavano sul lock fino allo statement timeout, ciascuno con la
+sua connessione; (3) la sync/polling e le altre runtime tenevano transazioni aperte durante l'I/O
+("idle in transaction"); (4) webhook LiveKit, API e Gmail condividevano un solo pool 5+10 senza
+timeout lato server; (5) il webhook aspettava la risoluzione del chiamante e l'invio APNs prima di
+rispondere.
+Decisione: pool separati api/realtime/background, push Gmail senza lock con coalescing in memoria,
+rilascio della connessione prima di ogni I/O esterno, caller lookup best-effort, timeout lato server.
+Non è stato alzato `pool_size`/timeout dell'API. Vedi [[Backend-Cloud-API]].
+Non verificato (nessun accesso a Render/Postgres di produzione da questa sessione): la correlazione
+temporale puntuale coi log e i valori reali di `pg_stat_activity`; usare `backend/scripts/db_diagnostics.sql`
+e `GET /health/db-pools` in produzione per confermare dopo il deploy.
+Criticità residue: (a) multi-istanza: la lease advisory (`mailbox_lease`) evita sync parallele della stessa mailbox; se una
+istanza non la ottiene, la sync viene saltata e la notifica persa per quell'istanza è recuperata dal polling (90 s); la lease non
+funziona dietro PgBouncer in transaction mode; (b) l'autenticazione delle route chiamata (`get_current_active_user`)
+usa ancora il pool `api`: sotto saturazione API le azioni answer/end restano esposte → valutare una cache
+del token o un pool auth dedicato; (c) il budget connessioni totale (2+3 + 2+1 + 2+1: 6 persistenti, 11 al picco per istanza; il pooler Supabase in session mode ammette 15 client in tutto) va tenuto sotto
+`max_connections` del piano; con PgBouncer transaction mode i timeout lato server sono disattivati
+(`DB_SERVER_SETTINGS_ENABLED`); (d) le altre runtime in background (automazioni, ispezioni) tengono ancora
+sessioni lunghe, ma ora solo sul pool background; (e) lo stato "queued" di un evento push fallito è
+recuperato solo dal polling (90 s).
+
+## 2026-12-03 — Deploy Render fallito: limite 15 client del pooler Supabase (EMAXCONNSESSION)
+Il primo deploy dell'isolamento pool è fallito in `alembic upgrade head`: `max clients reached in session mode -
+max clients are limited to pool_size: 15`. `DATABASE_URL` passa dal pooler Supabase in session mode, che ammette 15
+client in tutto (tutte le istanze, la sovrapposizione del deploy e le migrazioni). Il vecchio pool 5+10 arrivava già a 15:
+è plausibile che anche il `QueuePool limit` originale nascesse da qui (non verificato). I pool nuovi (5+5, 3+2, 3+2) erano
+troppi: ridotti a 2+3, 2+1, 2+1 (6 persistenti, 11 al picco). `start-render.sh` ritenta le migrazioni fino a 8 volte
+(15 s) prima di fallire. Da fare lato Supabase: alzare il pool size del pooler (Database → Connection pooling) o usare la
+connessione diretta per le migrazioni; con transaction mode (6543) la lease advisory tra istanze non funziona.
+
+## 2026-12-03 — Analisi dell'implementazione Regia/Chiari successiva al piano
+Contesto: l'utente ha chiesto di analizzare quanto realizzato da un altro agente (Grok) dopo il piano
+§10 di [[Regia-Agenti-e-Tenant-Chiari]]. Analisi su codice e test, senza modifiche al codice.
+Verificato: suite backend 90 test verdi (serve `aiosqlite` da `requirements-dev.txt` nel venv locale);
+il lato Swift non è stato compilato.
+Realizzato e coerente col piano: ponte agenti a delega temporanea (token `act=agent`, 15 minuti, una
+pratica, rifiutato dalle route umane, titolare ricontrollato a ogni richiesta); adattatore MCP locale
+stdio con due soli strumenti; lease con `FOR UPDATE SKIP LOCKED`, filtro per tipi/livelli/risorse
+dichiarati dal worker e rifiuto di esiti con lease scaduta; heartbeat ogni 30 s; `classifica_mail` L1 nel
+worker con output limitato a sei classi; import `--sync` con prova annullata, che non tocca le scelte
+manuali e inserisce solo pratiche nuove e stati sorgente più recenti.
+Ancora aperto: P0.1 per le route Regia (approvazione e cambio stato restano per qualunque utente
+autenticato: il worker Mac usa la sessione del perito); P0.2 (`set_state` e `_apply_review_state`
+invariati; la sync scrive il codice Chiari in `manual_state_code`); P0.3; P0.4 (repo ancora pubblico e
+con mail e numero reali in doc, test e nello script `provision_chiari_voice.py`, per ora non tracciato).
+Difetti nuovi: un output non valido del modello è segnato `rinviato` e riprovato ogni 5 minuti senza
+contare i tentativi, quindi non sale mai di livello; `classifica_mail` richiede una pratica e blocca
+la pratica con un lavoro aperto, ma una mail di incarico nuovo non ha ancora pratica; la lease
+prende un lock su tutti i lavori in attesa e il conteggio della risorsa `chrome` resta fuori dal lock.
+La migrazione prevista per P0.2 diventa la `047` (045/046 occupate da PerX Voice).
+
+## 2026-12-03 — Chiamata PSTN: notifiche doppie e chiamata che cade alla risposta
+Sintomo: più notifiche per la stessa chiamata e, rispondendo (Mac o Lite), la chiamata termina subito con «errore di
+chiamata» sul telefono chiamante. Ipotesi principale (da confermare coi log `perx_voice.livekit`): più sessioni
+`communication_sessions` per la stessa chiamata (webhook ritentato/concorrente), tutte sulla stessa stanza e sullo stesso
+partecipante SIP; chiudere/rifiutare la copia faceva l'hangup del partecipante condiviso. Correzioni: lock per chiamata
+(stanza o SIP call id; più advisory lock Postgres) in `LiveKitWebhookService.handle`, ricerca sessione anche per SIP call id,
+`list_incoming_calls` mostra una sola sessione per chiamata provider, e l'azione `end` non fa hangup se un'altra sessione
+della stessa stanza è già in connessione/attiva. Da verificare con una chiamata di prova: nei log deve comparire un solo
+`inbound_ringing_created` per chiamata. Se la chiamata cade ancora, cercare il motivo nel log LiveKit/SIP (sip.callStatus,
+`participant_left`, `room_finished`) subito dopo la risposta.
+
+## 2026-12-03 — Prima chiamata di prova dopo i fix: sessione unica, ma il leg SIP cade 2 s dopo la risposta
+Log Render: una sola sessione creata (duplicati risolti per quella chiamata); il client entra nella stanza alle 00:35:49 e il
+partecipante SIP esce con `sip_status: hangup` alle 00:35:51, senza hangup dal nostro backend nei log mostrati. Il log non
+registrava identità/kind del partecipante non-SIP, `disconnect_reason` e tipo di track: ora `webhook_received` li include, per
+capire chi chiude (caller/carrier, LiveKit o client) alla prossima prova. Il ring path impiegava 1,3 s (handshake col pooler):
+il pool realtime viene riscaldato all'avvio. Il SIP restava `ringing` e non è mai passato a `active` prima dell'hangup.
+
+## 2026-12-03 — Chiari: nessuna mail di assegnazione, coda unica per Chrome, correzioni P0
+Decisioni dell'utente: (1) Chiari non ha una mail formale di assegnazione dell'incarico, a differenza
+dello studio precedente: non va prevista. La classificazione delle mail ha cinque classi (la classe
+`incarico` è stata tolta) e nessun lavoro crea una pratica da una mail; i nuovi incarichi arrivano dal
+rapporto SF e dall'import. (2) Via i dati sensibili da documentazione e codice committabile: mail, numero
+di telefono, riferimenti, numeri di compagnia e nomi degli assicurati sono sostituiti da valori di esempio
+(test e script inclusi). La storia git conserva ancora i vecchi valori e il repo è pubblico: la decisione D1
+resta aperta. (3) Procedere con il resto del piano.
+Intenzione, non ancora implementata: **coda unica per Chrome**. Qualunque richiesta all'estensione, da
+qualunque origine (Regia, agenti esterni, app, perito), entra in un'unica coda con priorità e riceve
+posizione e attesa stimata, così non esistono azioni parallele. Se il perito prende il controllo di Chrome,
+l'estensione si ferma al termine del passo, salva un checkpoint e riprende da lì quando lui rilascia.
+Progetto in [[Regia-Agenti-e-Tenant-Chiari]] §3.9.1, P2.6 e D6 (priorità e preemption, presa di controllo
+con pulsante o rilevata, tempo di una pausa dimenticata).
+Fatto oggi: P0.1 (token agente del worker, `require_perito` sulle decisioni del perito, revisioni superate
+non approvabili), P0.2 (campo `tenant_state_code`, migrazione `047`; questa voce supera quanto scritto nella
+voce del 2026-11-27 sul codice Chiari tenuto in `manual_state_code`), P1.6 (lease serializzato per studio) e
+la correzione del rinvio infinito delle risposte non valide del modello. L'elenco «Ancora aperto» della voce
+precedente sull'analisi vale quindi solo per P0.3, P0.4 e i punti sui token e sulla coda Chrome.
+Verifica: 144 test backend, build macOS Debug riuscita. Non verificato: migrazione `047` su un database
+reale, `pg_advisory_xact_lock` su PostgreSQL, worker in esecuzione contro il backend con il nuovo token.
+Ordine di rilascio: prima la `047`, poi il backend, poi l'import `--sync`.
+
+## 2026-12-03 — La Sala regia è una sezione della Dashboard, per tutti gli studi
+Decisione dell'utente: la Sala regia non deve essere una pagina a sé ma stare nella **Dashboard**, per
+**tutti i tenant**: la Dashboard serve proprio a questo. Quindi: via la voce «Sala regia» dalla barra
+laterale, via il vincolo `studio.salaRegia` (app) e la capacità `sala_regia` (backend,
+`tenant_capabilities.py`); le rotte `regia/*` non erano comunque vincolate da capacità. Uno studio senza
+lavori né Questioni vede uno stato vuoto. Nella Dashboard: agenti al lavoro, Questioni aperte,
+approvazioni e Per oggi; il dettaglio pratica si apre dalla pratica.
+Non ancora implementato: oggi `SalaRegiaView` è ancora una pagina separata (lavori + Questioni, polling
+15 s) visibile solo con `salaRegia`. Primo passo previsto: portare quei blocchi in `DashboardView`
+e togliere voce di sidebar e capacità. Aperto: dove vive il Kanban (D7 in [[Regia-Agenti-e-Tenant-Chiari]]).
+Piano aggiornato in §3.5, F6 e P3.3 dello stesso documento.
+
+### 2026-12-03 — Call log sincronizzato tra client, via i dati mock dalle viste chiamate
+Decisione: lo storico chiamate e i suggerimenti contatti vengono solo dal backend (`/communications/call-log`, `/communications/contacts`), tenant+utente aware, con delta sync e cache locale per utente (`SharedPush/CallLogSync.swift`). Tutti i seed/mock di `TelefonoCommunicationView`, `CommunicationDestinationResolver` e `CallListView` vengono rimossi. Aperto: contatti dalla rubrica CloudKit/Google non ancora fusi nei suggerimenti lato client; badge «perse non viste» è locale al device (non sincronizzato).
+
+## 2026-12-03 — Proattività con Apple Intelligence: documenti, perizia e chiusure in locale
+Intenzione dell'utente, avviata come lavoro a sé (prima versione): quando arriva un sinistro nuovo e i suoi
+documenti sono scaricati, un agente locale su Apple Intelligence (livello L1 della Regia, nessun dato fuori
+dal Mac) li legge, guarda le foto, li classifica con i tag dei file e procede fin dove può con la perizia:
+partite, massimali, beni e, quando ci sono basi solide (es. fattura dettagliata: prende voci e importi),
+componenti e importi. Fa anche le analisi peritali: nel fenomeno elettrico segna non indennizzabili le voci
+escluse dalla polizza, i danni conseguenziali, gli immateriali ecc. Sulle chiusure: quando arriva la mail con
+l'atto firmato lo verifica, ne legge e controlla l'IBAN e prepara la chiusura, da passare poi all'estensione
+(che si sistema dopo, coda unica per Chrome in §3.9.1).
+Vincoli: i sistemi di sicurezza della Regia restano (esiti `STIMA_DA_RIVEDERE` e `CHIUSURA_DA_RIVEDERE`,
+Questioni, approvazione solo del perito, importi mai ridotti dall'agente, IBAN di terzi al perito); ogni voce
+con fonte (documento e pagina) e confidenza; dove il modello non è sicuro non decide, apre una Questione.
+Stato: lavoro avviato in una sessione dedicata; i dettagli di ciò che è stato fatto vanno nelle note di
+[[Regia-Agenti-e-Tenant-Chiari]] e in [[AI-Locale-e-Cloud]] a lavoro concluso.
+
+## 2026-12-03 — Lato Mac: call log sincronizzato attivo, mock eliminati
+
+Implementato su macOS (`MacCallLogCoordinator`, `CallRealtimeStream`, `TelefonoCommunicationView`, `CommunicationDestinationResolver` senza seed, finestra in arrivo con chiusura se risponde un altro client). Aperto: `PerX per iPad` condivide la vista ma deve ancora chiamare `CallLogStore.shared.configure(...)` / `ContactSuggestionsClient.shared.configure(...)` con un adapter `CallLogHTTP` (finché non lo fa il registro iPad resta vuoto); il client SSE oggi è solo Mac.
+
 ---
-Ultimo aggiornamento: 2026-11-27 (tenant Chiari e Gmail; audit di maturità e candidatura Vercel X)
+Ultimo aggiornamento: 2026-12-03 (include tenant Chiari e Gmail, audit di maturità e candidatura Vercel X del 2026-11-27)

@@ -97,8 +97,12 @@ final class BackendAPIClient {
         return try decoder.decode(T.self, from: data)
     }
 
-    func post<B: Encodable, T: Decodable>(_ path: String, body: B, queryItems: [URLQueryItem] = []) async throws -> T {
-        var request = try makeRequest(path: path, method: "POST", queryItems: queryItems)
+    /// `bearerToken` sostituisce la sessione dell'utente solo per questa richiesta
+    /// (es. il token del worker della Regia, che non vale come sessione del perito).
+    func post<B: Encodable, T: Decodable>(
+        _ path: String, body: B, queryItems: [URLQueryItem] = [], bearerToken: String? = nil
+    ) async throws -> T {
+        var request = try makeRequest(path: path, method: "POST", queryItems: queryItems, bearerToken: bearerToken)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
 
@@ -166,7 +170,9 @@ final class BackendAPIClient {
         return try decoder.decode(T.self, from: responseData)
     }
 
-    private func makeRequest(path: String, method: String, queryItems: [URLQueryItem]) throws -> URLRequest {
+    private func makeRequest(
+        path: String, method: String, queryItems: [URLQueryItem], bearerToken: String? = nil
+    ) throws -> URLRequest {
         guard !resolvedBaseURLString.isEmpty else {
             throw BackendAPIError.notConfigured
         }
@@ -189,7 +195,7 @@ final class BackendAPIClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        if let token = backendAccessToken {
+        if let token = bearerToken ?? backendAccessToken {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request

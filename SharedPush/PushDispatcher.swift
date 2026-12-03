@@ -38,6 +38,27 @@ public final class PushDispatcher: NSObject {
     public var appIdentifier: String = "perx"
     public var environment: String = "production"
 
+#if os(iOS)
+    /// Xcode can override the source entitlement when signing. Registered
+    /// tokens must use the environment of the provisioning profile on device.
+    public static var signedAPNsEnvironment: String {
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let data = try? Data(contentsOf: url),
+           let start = data.range(of: Data("<?xml".utf8))?.lowerBound,
+           let end = data.range(of: Data("</plist>".utf8), in: start..<data.endIndex)?.upperBound,
+           let profile = try? PropertyListSerialization.propertyList(from: data[start..<end], format: nil) as? [String: Any],
+           let entitlements = profile["Entitlements"] as? [String: Any],
+           let aps = entitlements["aps-environment"] as? String {
+            return aps == "development" ? "sandbox" : "production"
+        }
+        #if DEBUG
+        return "sandbox"
+        #else
+        return "production"
+        #endif
+    }
+#endif
+
     // nonisolated(unsafe) + handlerLock: the nonisolated PushKit delegate reads
     // this synchronously; NSLock ensures thread safety without an async hop.
     private let handlerLock = NSLock()
@@ -80,6 +101,12 @@ public final class PushDispatcher: NSObject {
         Task { await requestAndRegisterAPNs() }
 #if canImport(PushKit) && !os(macOS)
         registerForVoIPPushes()
+        // The registry can obtain a token before login. Re-send it as soon
+        // as the authenticated API is available.
+        if let token = voipRegistry?.pushToken(for: .voIP) {
+            let hex = token.map { String(format: "%02x", $0) }.joined()
+            Task { await self.send(hex, type: "voip") }
+        }
 #endif
     }
 

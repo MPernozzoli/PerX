@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
+import json
+import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.communication import Call, CallParticipant, CommunicationSession
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import get_db, get_realtime_db
 from app.core.security import get_current_active_user
 from app.models.user import User
 from app.schemas.communication import (
@@ -42,11 +44,20 @@ from app.services.communication_extension_service import (
     CommunicationExtensionService,
     ExtensionUnavailableError,
 )
+from app.services.call_log_service import (
+    CallLogResponse,
+    CallLogService,
+    ContactSuggestionService,
+    ContactSuggestionsResponse,
+)
 from app.services.communication_service import CommunicationService
 from app.services.livekit_token_service import LiveKitNotConfiguredError
+from app.services.livekit_webhook_service import LiveKitWebhookError, LiveKitWebhookService
+from app.services.pstn_service import PSTNError
 from app.api.capability_deps import require_capability
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class CallHistoryItem(BaseModel):
@@ -116,10 +127,39 @@ async def list_call_sessions(
     return CallHistoryListResponse(items=items, total=len(items))
 
 
+@router.get("/call-log", response_model=CallLogResponse)
+async def call_log(
+    updated_since: Optional[datetime] = Query(None, description="Delta sync: only rows changed after this instant"),
+    before: Optional[datetime] = Query(None, description="Pagination: only rows created before this instant"),
+    limit: int = Query(100, ge=1, le=200),
+    db: AsyncSession = Depends(get_realtime_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The authenticated user's call log, identical for all of their clients.
+
+    Clients keep `server_time` and pass it back as `updated_since`: calls received or
+    placed (or handled by another client) while offline arrive on the next sync.
+    """
+    return await CallLogService.list_entries(
+        db, current_user, updated_since=updated_since, before=before, limit=limit
+    )
+
+
+@router.get("/contacts", response_model=ContactSuggestionsResponse)
+async def contact_suggestions(
+    q: str = Query("", max_length=80),
+    limit: int = Query(40, ge=1, le=120),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Tenant- and user-aware dial suggestions: own recents, colleagues, rubrica, assigned claims."""
+    return await ContactSuggestionService.suggest(db, current_user, q, limit)
+
+
 @router.post("/resolve", response_model=CommunicationResolutionResponse)
 async def resolve_destination(
     payload: CommunicationResolveRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_realtime_db),
     current_user: User = Depends(get_current_active_user),
 ):
     ctx_tenant = payload.context.tenant_id
@@ -140,7 +180,7 @@ async def resolve_destination(
 @router.post("/start", response_model=CommunicationStartResponse)
 async def start_communication(
     payload: CommunicationStartRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_realtime_db),
     current_user: User = Depends(get_current_active_user),
     _: None = Depends(require_capability("chiamate_perx")),
 ):
@@ -164,13 +204,15 @@ async def start_communication(
         )
     except LiveKitNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PSTNError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/sessions/{session_id}/livekit-token", response_model=CommunicationLiveKitTokenResponse)
 async def mint_livekit_token(
     session_id: str,
     call_id: str | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_realtime_db),
     current_user: User = Depends(get_current_active_user),
 ):
     try:
@@ -188,7 +230,7 @@ async def mint_livekit_token(
 
 @router.get("/incoming", response_model=CommunicationIncomingCallListResponse)
 async def list_incoming_calls(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_realtime_db),
     current_user: User = Depends(get_current_active_user),
 ):
     return await CommunicationService().list_incoming_calls(db, current_user)
@@ -198,7 +240,7 @@ async def list_incoming_calls(
 async def handle_session_action(
     session_id: str,
     payload: CommunicationSessionActionRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_realtime_db),
     current_user: User = Depends(get_current_active_user),
 ):
     try:
@@ -207,6 +249,7 @@ async def handle_session_action(
             current_user=current_user,
             session_id=session_id,
             action_type=payload.action_type,
+            device_id=payload.device_id,
         )
     except LiveKitNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -243,6 +286,28 @@ async def provider_webhook(
         payload=payload.payload,
         tenant_id=payload.tenant_id,
     )
+
+
+@router.post("/livekit/webhook", status_code=202)
+async def livekit_webhook(
+    request: Request,
+    db: AsyncSession = Depends(get_realtime_db),
+):
+    """Receive a raw signed LiveKit webhook without any client-provided tenant ID."""
+    body = await request.body()
+    if len(body) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
+    service = LiveKitWebhookService()
+    try:
+        payload = service.verify_and_decode(body, request.headers.get("authorization"))
+        return await service.handle(db, payload)
+    except LiveKitWebhookError as exc:
+        # Do not echo signature/credential details to an unauthenticated sender.
+        logger.warning(
+            "perx_voice.livekit %s",
+            json.dumps({"event": "webhook_rejected", "reason": type(exc).__name__, "body_bytes": len(body)}),
+        )
+        raise HTTPException(status_code=401, detail="Invalid LiveKit webhook") from exc
 
 
 @router.post("/scheduled", response_model=ScheduledCommunicationResponse)
@@ -330,7 +395,7 @@ async def _tenant_user(db: AsyncSession, current_user: User, user_id: str) -> Us
         select(User).where(
             User.id == user_id,
             User.tenant_id == current_user.tenant_id,
-            User.is_active == True,
+            User.is_active.is_(True),
         )
     )
     user = result.scalar_one_or_none()
