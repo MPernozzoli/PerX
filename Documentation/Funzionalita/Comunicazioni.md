@@ -129,7 +129,7 @@ gestita da un altro client (es. risposta dal telefono Lite) compare/si aggiorna 
   gli store al login/cambio account (chiave tenant+email) e li azzera al logout; chiede una sync su avvio,
   `NSApplication.didBecomeActive`, rete ripristinata (`NWPathMonitor`) ed eventi SSE `incoming_call`,
   `call_ended`, `call_log_changed` (client SSE `CallRealtimeStream` su `/api/v1/realtime/stream`, con backoff).
-- Chiamata in arrivo (`IncomingCallWindowManager`): Rispondi/Rifiuta reali; se un altro client risponde la
+- Chiamata in arrivo (con pratica collegata c'è anche «Rispondi e apri sinistro»: risponde e apre il sinistro dal riferimento del call log) (`IncomingCallWindowManager`): Rispondi/Rifiuta reali; se un altro client risponde la
   sessione sparisce da `/incoming` e la finestra (e la notifica di sistema) si chiudono; se la risposta
   fallisce perché già gestita mostra «Chiamata gestita da un altro dispositivo».
 - Test: `PerXTests/CallLogPresentationTests.swift` (filtri, esiti, durata, destinazioni, resolver).

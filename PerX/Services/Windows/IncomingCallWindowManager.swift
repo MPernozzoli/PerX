@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreData
 
 /// Apre e gestisce la finestra flottante della chiamata in arrivo su macOS.
 /// Viene richiamata da `IncomingCallPoller` (poll + eventi SSE) quando compare una nuova sessione.
@@ -22,8 +23,8 @@ final class IncomingCallWindowManager {
         let config = WindowConfiguration(
             identifier: Self.windowIdentifier,
             title: "Chiamata in arrivo",
-            minSize: CGSize(width: 300, height: 360),
-            defaultSize: CGSize(width: 320, height: 380),
+            minSize: CGSize(width: 300, height: 410),
+            defaultSize: CGSize(width: 320, height: 430),
             isAlwaysOnTop: true,           // le chiamate in arrivo stanno sempre sopra
             styleMask: [.titled, .closable],
             onClose: { [weak self] in
@@ -143,6 +144,19 @@ struct IncomingCallWindowView: View {
 
             Spacer(minLength: 0)
 
+            if item.claimId != nil {
+                Button {
+                    answer(openClaim: true)
+                } label: {
+                    Label("Rispondi e apri sinistro", systemImage: "folder.badge.person.crop")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.blue)
+                .controlSize(.large)
+                .disabled(isBusy)
+            }
+
             HStack(spacing: 12) {
                 Button(role: .destructive, action: reject) {
                     Label("Rifiuta", systemImage: "phone.down.fill")
@@ -154,7 +168,7 @@ struct IncomingCallWindowView: View {
                 .disabled(isBusy)
                 .keyboardShortcut(.cancelAction)
 
-                Button(action: answer) {
+                Button(action: { answer(openClaim: false) }) {
                     HStack {
                         if isBusy { ProgressView().controlSize(.small) }
                         Label("Rispondi", systemImage: "phone.fill")
@@ -192,7 +206,7 @@ struct IncomingCallWindowView: View {
         onDismiss()
     }
 
-    private func answer() {
+    private func answer(openClaim: Bool) {
         isBusy = true
         errorText = nil
         Task {
@@ -203,6 +217,7 @@ struct IncomingCallWindowView: View {
                 )
                 RingbackPlayer.shared.stop()
                 onDismiss()
+                if openClaim { Self.openLinkedClaim(for: item) }
                 if let token = result?.livekitToken {
                     CallWindowManager.shared.openCallWindow(
                         token: token,
@@ -225,6 +240,23 @@ struct IncomingCallWindowView: View {
                 }
             }
         }
+    }
+
+    /// Apre il sinistro collegato alla chiamata (riferimento dal registro condiviso, altrimenti claim id).
+    private static func openLinkedClaim(for item: CommunicationIncomingCallItem) {
+        let reference = CallLogStore.shared.entries.first { $0.id == item.sessionId }?.claimReference
+        var predicates: [NSPredicate] = []
+        if let reference, !reference.isEmpty { predicates.append(NSPredicate(format: "riferimento == %@", reference)) }
+        if let claimId = item.claimId, !claimId.isEmpty { predicates.append(NSPredicate(format: "riferimento == %@", claimId)) }
+        guard !predicates.isEmpty else { return }
+        let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
+        request.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: predicates)
+        request.fetchLimit = 1
+        let context = PersistenceController.shared.container.viewContext
+        guard let sinistro = try? context.fetch(request).first else { return }
+        AppState.shared.openSinistro(sinistro)
+        AppState.shared.selectedView = "sinistri"
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private static func isAlreadyHandled(_ error: Error) -> Bool {
