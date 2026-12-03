@@ -19,15 +19,18 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/perx_cloud"
     # Three isolated pools (API / real-time voice / background workers) so a
     # slow Gmail import can never starve an inbound call. Sum of the pools must
-    # stay below the Postgres max_connections of the plan.
-    DB_API_POOL_SIZE: int = 5
-    DB_API_MAX_OVERFLOW: int = 5
+    # stay below the client cap of the DB endpoint: the Supabase pooler in session
+    # mode allows only 15 clients in total (EMAXCONNSESSION), shared by every
+    # instance, deploy overlap and the Alembic migration step. Persistent
+    # connections here: 2+2+2=6; burst maximum (2+3)+(2+1)+(2+1)=11.
+    DB_API_POOL_SIZE: int = 2
+    DB_API_MAX_OVERFLOW: int = 3
     DB_API_POOL_TIMEOUT: float = 10.0
-    DB_REALTIME_POOL_SIZE: int = 3
-    DB_REALTIME_MAX_OVERFLOW: int = 2
+    DB_REALTIME_POOL_SIZE: int = 2
+    DB_REALTIME_MAX_OVERFLOW: int = 1
     DB_REALTIME_POOL_TIMEOUT: float = 5.0
-    DB_BACKGROUND_POOL_SIZE: int = 3
-    DB_BACKGROUND_MAX_OVERFLOW: int = 2
+    DB_BACKGROUND_POOL_SIZE: int = 2
+    DB_BACKGROUND_MAX_OVERFLOW: int = 1
     DB_BACKGROUND_POOL_TIMEOUT: float = 60.0
     DB_POOL_RECYCLE_SECONDS: int = 1800
     # Server-side guards (ms). 0 disables. Applied per connection via

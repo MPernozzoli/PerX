@@ -1073,11 +1073,20 @@ Criticità residue: (a) multi-istanza: la lease advisory (`mailbox_lease`) evita
 istanza non la ottiene, la sync viene saltata e la notifica persa per quell'istanza è recuperata dal polling (90 s); la lease non
 funziona dietro PgBouncer in transaction mode; (b) l'autenticazione delle route chiamata (`get_current_active_user`)
 usa ancora il pool `api`: sotto saturazione API le azioni answer/end restano esposte → valutare una cache
-del token o un pool auth dedicato; (c) il budget connessioni totale (5+5 + 3+2 + 3+2 = 20 per istanza) va tenuto sotto
+del token o un pool auth dedicato; (c) il budget connessioni totale (2+3 + 2+1 + 2+1: 6 persistenti, 11 al picco per istanza; il pooler Supabase in session mode ammette 15 client in tutto) va tenuto sotto
 `max_connections` del piano; con PgBouncer transaction mode i timeout lato server sono disattivati
 (`DB_SERVER_SETTINGS_ENABLED`); (d) le altre runtime in background (automazioni, ispezioni) tengono ancora
 sessioni lunghe, ma ora solo sul pool background; (e) lo stato "queued" di un evento push fallito è
 recuperato solo dal polling (90 s).
+
+## 2026-12-03 — Deploy Render fallito: limite 15 client del pooler Supabase (EMAXCONNSESSION)
+Il primo deploy dell'isolamento pool è fallito in `alembic upgrade head`: `max clients reached in session mode -
+max clients are limited to pool_size: 15`. `DATABASE_URL` passa dal pooler Supabase in session mode, che ammette 15
+client in tutto (tutte le istanze, la sovrapposizione del deploy e le migrazioni). Il vecchio pool 5+10 arrivava già a 15:
+è plausibile che anche il `QueuePool limit` originale nascesse da qui (non verificato). I pool nuovi (5+5, 3+2, 3+2) erano
+troppi: ridotti a 2+3, 2+1, 2+1 (6 persistenti, 11 al picco). `start-render.sh` ritenta le migrazioni fino a 8 volte
+(15 s) prima di fallire. Da fare lato Supabase: alzare il pool size del pooler (Database → Connection pooling) o usare la
+connessione diretta per le migrazioni; con transaction mode (6543) la lease advisory tra istanze non funziona.
 
 ---
 Ultimo aggiornamento: 2026-12-03
