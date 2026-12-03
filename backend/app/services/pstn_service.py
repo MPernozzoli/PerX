@@ -55,7 +55,7 @@ def normalize_phone_number(value: str, *, default_region: str | None = None) -> 
     The MVP intentionally accepts national notation only for the configured
     default region. This avoids silently guessing a country for arbitrary
     international-looking input while still supporting the common Italian
-    ``02 99944551`` form.
+    ``02 12345678`` form.
     """
     compact = re.sub(r"[\s().-]", "", value or "")
     if compact.startswith("00"):

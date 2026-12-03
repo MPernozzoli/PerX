@@ -8,9 +8,9 @@ from app.services.pstn_service import PSTNDestinationError, destination_is_allow
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("+39 02 9994 4551", "+390299944551"),
-        ("02 9994 4551", "+390299944551"),
-        ("0039 02 9994 4551", "+390299944551"),
+        ("+39 02 1234 5678", "+390212345678"),
+        ("02 1234 5678", "+390212345678"),
+        ("0039 02 1234 5678", "+390212345678"),
     ],
 )
 def test_normalize_phone_number_keeps_italian_area_code_zero(raw: str, expected: str):
@@ -25,7 +25,7 @@ def test_normalize_phone_number_rejects_invalid_values(raw: str):
 
 def test_outbound_policy_is_italy_only_by_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("app.services.pstn_service.settings.PSTN_ALLOW_INTERNATIONAL", False)
-    assert destination_is_allowed("+390299944551")
+    assert destination_is_allowed("+390212345678")
     assert not destination_is_allowed("+442071838750")
 
 
@@ -37,7 +37,7 @@ def test_extracts_livekit_sip_attributes_for_inbound_routing():
             "attributes": {
                 "sip.ruleID": "rule_abc",
                 "sip.trunkID": "ST_inbound",
-                "sip.trunkPhoneNumber": "+390299944551",
+                "sip.trunkPhoneNumber": "+390212345678",
                 "sip.phoneNumber": "+393331234567",
                 "sip.callStatus": "ringing",
             },
@@ -47,16 +47,16 @@ def test_extracts_livekit_sip_attributes_for_inbound_routing():
     assert sip is not None
     assert sip.is_inbound
     assert sip.trunk_id == "ST_inbound"
-    assert sip.trunk_phone_number == "+390299944551"
+    assert sip.trunk_phone_number == "+390212345678"
     assert sip.remote_phone_number == "+393331234567"
     assert sip.status == "ringing"
 
 
 def test_inbound_did_without_plus_preserves_already_international_digits():
-    candidates = inbound_did_candidates("390299944551")
+    candidates = inbound_did_candidates("390212345678")
 
-    assert "+390299944551" in candidates
-    assert "+39390299944551" not in candidates
+    assert "+390212345678" in candidates
+    assert "+39390212345678" not in candidates
 
 
 def test_answer_lease_prevents_a_second_device_from_terminating_the_call():
