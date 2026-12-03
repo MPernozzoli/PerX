@@ -77,9 +77,48 @@ export function JourneyBoard({ copy }: { copy: MarketingCopy }) {
     { day: 2, time: "09:32", actor: "Giulia Conti", role: "Adjuster · call", title: "Call to the agency", detail: "Called the agency and explained the difference. They understood and will arrange for the agreement to be signed today." },
   ];
   useEffect(() => {
-    if (!scrollRequest) return;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    journeyRef.current?.scrollIntoView({ behavior: reducedMotion ? "instant" : "smooth", block: "start" });
+    const journey = journeyRef.current;
+    if (!scrollRequest || !journey) return;
+
+    const margin = parseFloat(window.getComputedStyle(journey).scrollMarginTop) || 0;
+    const start = window.scrollY;
+    const target = Math.max(0, journey.getBoundingClientRect().top + start - margin);
+    const distance = target - start;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || Math.abs(distance) < 1) {
+      window.scrollTo({ top: target, behavior: "instant" });
+      journey.style.minHeight = "";
+      return;
+    }
+
+    // Keep the previous stage height until scrolling finishes, avoiding a browser
+    // scroll clamp when the next stage is shorter than the current one.
+    const duration = Math.min(1500, Math.max(950, 950 + Math.abs(distance) * 0.3));
+    let frame = 0;
+    let started: number | undefined;
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      journey.style.minHeight = "";
+      window.removeEventListener("wheel", finish);
+      window.removeEventListener("touchstart", finish);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) finish();
+    };
+    const animate = (now: number) => {
+      started ??= now;
+      const progress = Math.min((now - started) / duration, 1);
+      // A restrained damped spring: gentle acceleration and a small final settle.
+      const eased = 1 - Math.exp(-7 * progress) * (Math.cos(8 * progress) + 0.875 * Math.sin(8 * progress));
+      window.scrollTo({ top: start + distance * (progress === 1 ? 1 : eased), behavior: "instant" });
+      if (progress < 1) frame = requestAnimationFrame(animate);
+      else finish();
+    };
+    window.addEventListener("wheel", finish, { passive: true });
+    window.addEventListener("touchstart", finish, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    frame = requestAnimationFrame(animate);
+    return finish;
   }, [scrollRequest]);
   const go = (n: number) => { setStep(n); setFurthest((old) => Math.max(old, n)); };
   const reset = () => { setStep(0); setFurthest(0); setSelected([]); setAccepted(false); setTab(2); setPolicyOpen(false); setCallEnded(false); setDiary(false); setVerified(false); };
@@ -99,7 +138,7 @@ export function JourneyBoard({ copy }: { copy: MarketingCopy }) {
         {step === 6 && !diary && <div className="mac-window"><AppBar title={t.phone}/><div className="native-phone-desktop"><div className="native-phone-sidebar"><h3>{t.phone}</h3><p><Phone size={15}/> <b>{t.agency}</b></p><small>{demoClaim.reference}</small></div><div className="native-call-panel"><div className="native-call-avatar"><Phone size={24}/></div><h3>{t.agency}</h3><p>{callEnded ? t.ended : t.callStatus}</p><div className="native-call-context"><FolderOpen size={16}/><span><b>{t.context} {demoClaim.reference}</b><small>{demoClaim.person}</small></span></div>{!callEnded && <button type="button" className="native-end" onClick={() => setCallEnded(true)}><Phone size={16}/> {t.endCall}</button>}</div></div></div>}
         {step === 6 && diary && <div className="mac-window"><AppBar title={locale === "it" ? "Diario del sinistro" : "Claim diary"}/><div className="mac-content diary-content"><div className="diary-heading"><div><p>{demoClaim.reference} · {demoClaim.person}</p><h3>{locale === "it" ? "Diario del sinistro" : "Claim diary"}</h3></div><span>{diaryEvents.length} {locale === "it" ? "eventi" : "events"}</span></div><ol className="diary-timeline">{diaryEvents.map((entry) => <li className="diary-event" key={`${entry.actor}-${entry.title}`}><span className="diary-marker" aria-hidden="true">{entry.actor === "Elettra" ? "⚡" : entry.actor === "Sparky" ? "✦" : "●"}</span><div className="diary-event-content"><div className="diary-meta"><span><b>{entry.actor}</b> · {entry.role}</span><time dateTime={`${diaryDate(entry.day)}T${entry.time}`}>{formatDay(diaryDate(entry.day))} · {entry.time}</time></div><h4>{entry.title}</h4><p>{entry.detail}</p></div></li>)}</ol></div></div>}
         {step === 7 && <div className="mac-window"><AppBar title={`${demoClaim.reference} · ${t.act}`}/><div className="native-act"><div className="act-status"><FileText size={18}/><span>{t.actSent}</span><Check size={15}/></div><article className="native-email"><div className="native-email-person"><span>M</span><div><b>{t.from}</b><p>{t.sender}</p></div></div><h3>{t.signed}</h3><p>{locale === "it" ? "Buongiorno, allego la quietanza sottoscritta. Grazie." : "Hello, please find the signed settlement attached. Thank you."}</p><p>📎 atto-firmato.pdf</p></article><div className="native-verify"><b>{t.verify}</b><div><span>{t.financial}</span></div><p role="status"><CheckCircle2 size={14}/> {t.match} · {locale === "it" ? "Pronta per la chiusura a sistema" : "Ready for system closure"}</p></div></div></div>}
-      </div><div className="demo-controls"><div><span className="demo-control-label">{t.action}</span><p>{step === 0 && !selected.length ? t.choose : step === 0 && selected.length > 1 ? t.prep : step === 1 && !accepted ? t.locked : step === 6 && !callEnded ? t.callNext : step === 7 && verified ? t.finish : step === 3 ? (locale === "it" ? "Esplora le schede navigabili della perizia." : "Explore the assessment tabs.") : t.phases[step]}</p></div><div>{step > 0 && <button type="button" className="demo-back" onClick={() => go(step - 1)}><ArrowLeft size={15}/>{t.back}</button>}<button type="button" className="demo-primary" disabled={disabled} onClick={() => { if (step === 7) reset(); else if (step === 6 && !diary) setDiary(true); else go(step + 1); setScrollRequest((request) => request + 1); }}>{step === 6 && !diary ? (locale === "it" ? "Apri diario" : "Open diary") : t.next[step]}<ArrowRight size={16}/></button></div></div></div>
+      </div><div className="demo-controls"><div><span className="demo-control-label">{t.action}</span><p>{step === 0 && !selected.length ? t.choose : step === 0 && selected.length > 1 ? t.prep : step === 1 && !accepted ? t.locked : step === 6 && !callEnded ? t.callNext : step === 7 && verified ? t.finish : step === 3 ? (locale === "it" ? "Esplora le schede navigabili della perizia." : "Explore the assessment tabs.") : t.phases[step]}</p></div><div>{step > 0 && <button type="button" className="demo-back" onClick={() => go(step - 1)}><ArrowLeft size={15}/>{t.back}</button>}<button type="button" className="demo-primary" disabled={disabled} onClick={() => { if (journeyRef.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) journeyRef.current.style.minHeight = `${journeyRef.current.offsetHeight}px`; if (step === 7) reset(); else if (step === 6 && !diary) setDiary(true); else go(step + 1); setScrollRequest((request) => request + 1); }}>{step === 6 && !diary ? (locale === "it" ? "Apri diario" : "Open diary") : t.next[step]}<ArrowRight size={16}/></button></div></div></div>
     </div>
   </section>;
 }
