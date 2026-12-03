@@ -1,6 +1,7 @@
 """
 PerX Cloud API - Main application entry point
 """
+import asyncio
 import logging
 import traceback
 
@@ -60,6 +61,24 @@ from app.services.gmail_sync_service import GmailSyncRuntime, GmailSyncService
 from app.services.scheduled_email_service import ScheduledEmailRuntime
 
 
+async def _warm_realtime_pool() -> None:
+    """Open the realtime pool's connections now: the first inbound call must not
+    pay the TCP/TLS/auth handshake to the DB pooler (~1 s observed) on the ring path."""
+    from sqlalchemy import text
+    from app.core.database import RealtimeSessionLocal
+    from app.core.config import settings
+
+    async def ping():
+        async with RealtimeSessionLocal() as db:
+            await db.execute(text("select 1"))
+            await asyncio.sleep(0.2)  # keep it checked out so the others open distinct connections
+
+    try:
+        await asyncio.gather(*[ping() for _ in range(max(1, settings.DB_REALTIME_POOL_SIZE))])
+    except Exception:
+        logging.getLogger("perx.db.pool").warning("Realtime pool warm-up skipped", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan events for startup and shutdown"""
@@ -67,6 +86,7 @@ async def lifespan(app: FastAPI):
     setup_logging()
     # Create tables (in production, use migrations)
     # Base.metadata.create_all(bind=engine)
+    await _warm_realtime_pool()
     await ScheduledEmailRuntime.start()
     await GmailSyncRuntime.start()
     await AutomationRuntime.start()

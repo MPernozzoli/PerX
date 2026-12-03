@@ -56,7 +56,7 @@ al sinistro e diario. Riferimento operativo e criteri di collaudo → [[Chiamate
 ## 2026-12-02 — Migrazione Chiari e Regia globale
 
 Contesto: l'utente conferma il tenant `chiari` e l'unico utente
-`massimo.pernozzoli@chiarisrl.it`, e richiede di completare il flusso proveniente da
+`perito@studio.example`, e richiede di completare il flusso proveniente da
 `sinistri chiari`, risolvere filtri, consuntivo e associazioni mail e riconoscere Vittoria.
 
 Intenzione: estendere a tutta PerX la collaborazione tra agenti esterni e la Regia interna,
@@ -184,7 +184,7 @@ Punti trovati (da correggere, non ancora corretti):
 ## 2026-11-27 — Elenco file vault senza pratica: lista vuota
 Contesto: il Mac, a ogni sync, chiede `GET /api/v1/hub/vault/sinistri/{ref}/files` per ogni
 pratica locale ancora aperta. I riferimenti `2508006` sono l’anno 2025 a 7 cifre. Nel database
-ci sono solo i riferimenti `26-577242` … `26-611917` (e i demo `GEN-…`). La route rispondeva 404.
+ci sono solo i riferimenti `26-100001` … `26-199999` (e i demo `GEN-…`). La route rispondeva 404.
 Decisione: se la pratica non c’è, l’elenco file è `[]`. Upload, stato cartella e creazione
 restano 404: non si inventa una pratica.
 Motivazione: l’Hub storico elencava i file del riferimento e, se non ce n’erano, restituiva
@@ -362,7 +362,7 @@ Motivazione: due studi sulla stessa macchina non possono mescolare le pratiche.
 
 ## 2026-11-27 — La sessione Chiari non mostra i sinistri dell'altro account
 Contesto: sul Mac la lista Sinistri legge l'archivio locale, condiviso fra gli account aperti
-su quella macchina. Entrando con `massimo.pernozzoli@chiarisrl.it` comparivano le pratiche
+su quella macchina. Entrando con `perito@studio.example` comparivano le pratiche
 dell'altro tenant.
 Decisione: con l'account Chiari la lista mostra solo le pratiche di quella mail. Le pratiche
 Chiari arrivano dal server e restano segnate con quella mail. L'altro account non le vede.
@@ -376,7 +376,7 @@ Contesto: la sincronizzazione Gmail collegava la mail solo se nel testo c'era il
 Decisione: l'abbinamento è in cascata e si ferma al primo livello che trova una pratica.
 1. Riferimento interno `YY-NNNNNN` (`claims.external_ref`).
 2. Numero sinistro compagnia (`claims.numero_sinistro`, anche nella forma senza l'`1.` iniziale,
-   per esempio `825.26.00637` oltre a `1.825.26.00637`).
+   per esempio `825.26.00637` oltre a `1.000.26.00001`).
 3. Nome assicurato, solo se nel testo c'è un solo nominativo di quella lunghezza. Se due pratiche
    hanno lo stesso nome, la mail si collega a entrambe.
 Motivazione: è l'ordine con cui lo studio riconosce la pratica. Il riferimento vince sul numero
@@ -387,7 +387,7 @@ Contesto: l'app Mac chiama `https://api.perx.it`. Il bottone «Accedi con Google
 `Not Found` perché `POST /api/v1/auth/google/session` esisteva solo nel codice locale.
 Decisione: la posta del tenant Chiari la sincronizza il backend, non l'app. All'accesso Google
 si conserva il token della casella e parte il recupero di posta in arrivo e inviata, poi le mail
-nuove tramite `history.list`. Il riferimento `26-602322` nel testo collega la mail alla pratica.
+nuove tramite `history.list`. Il riferimento `26-123456` nel testo collega la mail alla pratica.
 Gli allegati fino a 15 MB vanno su Supabase Storage. L'invio dall'app, se la casella Gmail è
 collegata, parte da Gmail e non da Resend. Il rinnovo del token richiede sul server le variabili
 `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET`, gli stessi valori già messi nel
@@ -397,23 +397,23 @@ Chiari, il server continua a interrogare Gmail circa ogni 90 secondi.
 Motivazione: senza la rotta pubblicata l'accesso non può funzionare, e senza sync sul server
 la posta vecchia e nuova non arriva in PerX.
 
-## 2026-11-27 — Riferimento Chiari `26-602322` e import delle pratiche
-Contesto: tutte le 273 pratiche locali usano il riferimento `anno-sei cifre` (es. `26-602322`).
+## 2026-11-27 — Riferimento Chiari `26-123456` e import delle pratiche
+Contesto: tutte le 273 pratiche locali usano il riferimento `anno-sei cifre` (es. `26-123456`).
 L'import dell'app accettava solo 7 cifre consecutive.
 Decisione: il riferimento si conserva così com'è, in `claims.external_ref`. Il validatore accetta
-sia le 7 cifre sia `26-602322`, e lo stesso formato si riconosce in mail e nei nomi cartella.
+sia le 7 cifre sia `26-123456`, e lo stesso formato si riconosce in mail e nei nomi cartella.
 Le 273 pratiche sono sul tenant `chiari`. I documenti dei dossier non sono stati copiati.
 Motivazione: è il numero con cui lo studio identifica la pratica; non va schiacciato sulle 7 cifre.
 
 ## 2026-11-27 — Migrazione 043 applicata e utente Chiari creato
 Contesto: l'utente ha chiesto di applicare le migrazioni e creare l'accesso Google.
 Esito: il database è a `043_chiari_regia`. Il tenant `chiari` esiste, con l'utente
-`massimo.pernozzoli@chiarisrl.it` (senza password: entra con Google), dominio ammesso
-`chiarisrl.it`, portale e Cat Dispatcher spenti, 14 stati e 34 regole.
+`perito@studio.example` (senza password: entra con Google), dominio ammesso
+`studio.example`, portale e Cat Dispatcher spenti, 14 stati e 34 regole.
 Motivazione: senza la riga utente il bottone «Accedi con Google» rifiuta la mail.
 
 ## 2026-11-26 — Accesso Chiari: Google Workspace interno, client web su Supabase
-Contesto: il perito del tenant Chiari è `massimo.pernozzoli@chiarisrl.it`. Ha creato su Google
+Contesto: il perito del tenant Chiari è `perito@studio.example`. Ha creato su Google
 Workspace Chiari, uso interno, un client OAuth di tipo applicazione web, pensando a un bottone
 «Accedi con Google» che apre Safari, riceve il token e lo tiene nel portachiavi, senza rifare
 l'accesso a ogni apertura.
@@ -1119,6 +1119,13 @@ partecipante SIP; chiudere/rifiutare la copia faceva l'hangup del partecipante c
 della stessa stanza è già in connessione/attiva. Da verificare con una chiamata di prova: nei log deve comparire un solo
 `inbound_ringing_created` per chiamata. Se la chiamata cade ancora, cercare il motivo nel log LiveKit/SIP (sip.callStatus,
 `participant_left`, `room_finished`) subito dopo la risposta.
+
+## 2026-12-03 — Prima chiamata di prova dopo i fix: sessione unica, ma il leg SIP cade 2 s dopo la risposta
+Log Render: una sola sessione creata (duplicati risolti per quella chiamata); il client entra nella stanza alle 00:35:49 e il
+partecipante SIP esce con `sip_status: hangup` alle 00:35:51, senza hangup dal nostro backend nei log mostrati. Il log non
+registrava identità/kind del partecipante non-SIP, `disconnect_reason` e tipo di track: ora `webhook_received` li include, per
+capire chi chiude (caller/carrier, LiveKit o client) alla prossima prova. Il ring path impiegava 1,3 s (handshake col pooler):
+il pool realtime viene riscaldato all'avvio. Il SIP restava `ringing` e non è mai passato a `active` prima dell'hangup.
 
 ---
 Ultimo aggiornamento: 2026-12-03
