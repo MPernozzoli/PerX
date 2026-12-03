@@ -160,6 +160,26 @@ Run container:
 docker run -p 8080:8080 --env-file .env perx-cloud-api
 ```
 
+## Adattatore MCP locale
+
+Installare le dipendenze in un ambiente separato:
+
+```bash
+python3 -m venv .venv-mcp
+.venv-mcp/bin/pip install -r mcp/requirements.txt
+```
+
+Configurare il client MCP per avviare `.venv-mcp/bin/python` con argomento assoluto
+`backend/mcp/server.py` e con `PERX_AGENT_TOKEN` impostato al token temporaneo restituito da
+`POST /api/v1/agent/delegations` per la pratica scelta. Il token scade dopo 15 minuti; va
+rigenerato e l'adattatore riavviato. L'endpoint predefinito è `https://api.perx.it/api/v1`;
+`PERX_AGENT_API_URL` permette di usare un altro endpoint HTTPS o un server HTTP locale.
+Non inserire il token nel repository. L'adattatore offre solo lettura della pratica delegata e
+apertura di questioni, non un server MCP remoto. Per il contesto vedi
+`Documentation/Funzionalita/Regia-Agenti-e-Tenant-Chiari.md`.
+
+Verifica locale con servizio sintetico: `.venv-mcp/bin/python -m unittest discover -s mcp -p 'mcp_check.py'`.
+
 ## Multi-tenant e platform admin
 
 - Per la V1 limitata usare `SINGLE_TENANT_MODE=True` e creare un solo tenant con `scripts/bootstrap_single_tenant.py`.
