@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import get_current_active_user
+from app.core.agent_access import RegiaActor, get_regia_actor, require_perito
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.schemas.regia import (
@@ -46,8 +46,9 @@ def _as_http(exc: RegiaError) -> HTTPException:
 @router.get("/profilo", response_model=RegiaProfileResponse)
 async def regia_profile(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     tenant = await _tenant(db, current_user)
     return await RegiaService.profile(db, tenant)
 
@@ -55,8 +56,9 @@ async def regia_profile(
 @router.get("/stati", response_model=list[TenantStateResponse])
 async def list_states(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     rows = await RegiaService.list_states(db, current_user.tenant_id)
     return [
         TenantStateResponse(
@@ -76,9 +78,12 @@ async def change_state(
     claim_id: str,
     payload: StateChangeRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
-    source = "perito"
+    current_user = actor.user
+    # Il worker può cambiare stato solo dentro un lavoro aperto (regola in `set_state`);
+    # lo stato scelto dal perito è l'unico che conta come scelta manuale.
+    source = "agente" if actor.is_agent else "perito"
     try:
         claim = await RegiaService.set_state(
             db,
@@ -99,8 +104,14 @@ async def save_revision(
     claim_id: str,
     payload: RevisionCreateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
+    if actor.is_agent and payload.amount_exception_reason:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo il perito può autorizzare un importo inferiore a quello già proposto",
+        )
     try:
         revision = await RegiaService.save_revision(
             db,
@@ -121,7 +132,7 @@ async def save_revision(
 async def approve_revision(
     revision_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_perito),
 ):
     try:
         revision = await RegiaService.approve_revision(
@@ -140,8 +151,9 @@ async def approve_revision(
 async def list_questions(
     stato: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     return await RegiaService.list_questions(db, current_user.tenant_id, stato)
 
 
@@ -149,8 +161,9 @@ async def list_questions(
 async def open_question(
     payload: QuestionCreateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     try:
         question = await RegiaService.open_question(
             db,
@@ -175,7 +188,7 @@ async def answer_question(
     question_id: str,
     payload: QuestionAnswerRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_perito),
 ):
     try:
         question, _rule = await RegiaService.answer_question(
@@ -195,8 +208,9 @@ async def answer_question(
 @router.get("/regole", response_model=list[RuleResponse])
 async def list_rules(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     return await RegiaService.list_rules(db, current_user.tenant_id)
 
 
@@ -204,7 +218,7 @@ async def list_rules(
 async def confirm_rule(
     rule_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_perito),
 ):
     try:
         rule = await RegiaService.confirm_rule(db, tenant_id=current_user.tenant_id, rule_id=rule_id)
@@ -217,8 +231,9 @@ async def confirm_rule(
 @router.get("/lavori", response_model=list[JobResponse])
 async def list_jobs(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     return await RegiaService.list_jobs(db, current_user.tenant_id)
 
 
@@ -226,8 +241,9 @@ async def list_jobs(
 async def enqueue_job(
     payload: JobCreateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     try:
         job = await RegiaService.enqueue_job(
             db,
@@ -250,13 +266,17 @@ async def enqueue_job(
 async def take_job(
     payload: LeaseRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     job = await RegiaService.lease_next(
         db,
         tenant_id=current_user.tenant_id,
         worker_id=payload.worker_id,
         mac_idle=payload.mac_idle,
+        supported_job_types=payload.supported_job_types,
+        supported_model_levels=payload.supported_model_levels,
+        supported_resources=payload.supported_resources,
     )
     await db.commit()
     return LeaseResponse(job=JobResponse.model_validate(job) if job else None)
@@ -267,8 +287,9 @@ async def heartbeat_job(
     job_id: str,
     payload: HeartbeatRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     try:
         job = await RegiaService.heartbeat(
             db,
@@ -282,13 +303,27 @@ async def heartbeat_job(
     return job
 
 
+@router.get("/lavori/{job_id}", response_model=JobResponse)
+async def get_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    actor: RegiaActor = Depends(get_regia_actor),
+):
+    current_user = actor.user
+    job = await RegiaService.get_job(db, current_user.tenant_id, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lavoro non trovato")
+    return job
+
+
 @router.post("/lavori/{job_id}/esito", response_model=JobResponse)
 async def report_job(
     job_id: str,
     payload: EsitoRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     try:
         job = await RegiaService.report_esito(
             db,
@@ -313,8 +348,9 @@ async def report_job(
 async def task_level(
     compito: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    actor: RegiaActor = Depends(get_regia_actor),
 ):
+    current_user = actor.user
     try:
         described = await RegiaService.istruzioni_compito(db, current_user.tenant_id, compito)
     except RegiaError as exc:
@@ -327,7 +363,7 @@ async def register_signed_iban(
     claim_id: str,
     payload: SignedIbanRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_perito),
 ):
     try:
         atto, question = await RegiaService.register_signed_iban(

@@ -34,3 +34,36 @@ def test_phase_outcomes_match_the_queue_and_rules_enter_the_prompt():
     text = istruzioni(["  guarda le foto una per una  ", ""])
     assert "guarda le foto una per una" in text
     assert istruzioni([]) == ""
+
+
+def test_expired_or_foreign_lease_cannot_report_work():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    import pytest
+
+    from app.models.process_job import ProcessJob
+    from app.services.regia_service import RegiaError, _owned_job
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar_one_or_none(self):
+            return self.value
+
+    class Db:
+        def __init__(self, value):
+            self.value = value
+
+        async def execute(self, query):
+            return Result(self.value)
+
+    job = ProcessJob(id="job", tenant_id="tenant", status="processing", lease_owner="worker",
+                     lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=1))
+    assert asyncio.run(_owned_job(Db(job), "tenant", "job", "worker")) is job
+    with pytest.raises(RegiaError):
+        asyncio.run(_owned_job(Db(job), "tenant", "job", "other"))
+    job.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    with pytest.raises(RegiaError):
+        asyncio.run(_owned_job(Db(job), "tenant", "job", "worker"))

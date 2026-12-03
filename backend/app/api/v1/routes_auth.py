@@ -23,11 +23,24 @@ from app.core.security import (
     supabase_refresh_token,
     get_supabase_user,
 )
+from app.core.agent_access import (
+    WORKER_PURPOSE,
+    WORKER_TOKEN_SECONDS,
+    create_worker_token,
+    require_perito,
+)
 from app.domain.tenant_capabilities import email_domain_allowed
 from app.models.role import Role, user_roles
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.schemas.auth import GoogleSessionRequest, LoginRequest, RefreshRequest, Token, UserResponse
+from app.schemas.auth import (
+    AgentTokenRequest,
+    GoogleSessionRequest,
+    LoginRequest,
+    RefreshRequest,
+    Token,
+    UserResponse,
+)
 from app.services.gmail_sync_service import GmailSyncService
 from app.services.google_workspace_auth import store_google_mailbox_tokens
 from app.services.user_email_service import ensure_personal_email, ensure_professional_email, get_user_aliases
@@ -238,6 +251,20 @@ async def refresh(
         detail="Invalid refresh token",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+@router.post("/agent-token")
+async def issue_agent_token(
+    payload: AgentTokenRequest | None = None,
+    current_user: User = Depends(require_perito),
+):
+    """Token per il worker della Regia: serve la sessione del perito, non vale come tale."""
+    return {
+        "access_token": create_worker_token(current_user, payload.agent_name if payload else None),
+        "token_type": "bearer",
+        "expires_in": WORKER_TOKEN_SECONDS,
+        "purpose": WORKER_PURPOSE,
+    }
 
 
 @router.get("/me", response_model=UserResponse)

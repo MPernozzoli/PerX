@@ -6,7 +6,7 @@ from app.domain.regia_invariants import iban_mod97_ok
 MAX_TENTATIVI = 3
 LEASE_SECONDS = 120
 
-CLASSI_MAIL = frozenset({"atto_firmato", "sollecito", "incarico", "contestazione", "iban", "altro"})
+CLASSI_MAIL = frozenset({"atto_firmato", "sollecito", "contestazione", "iban", "altro"})
 
 # Compito → livello di partenza, dove sale, risorsa.
 COMPITI: dict[str, dict] = {
