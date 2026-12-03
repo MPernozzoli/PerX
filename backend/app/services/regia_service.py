@@ -20,6 +20,7 @@ from app.domain.regia_invariants import (
 )
 from app.domain.regia_scala import (
     COMPITI,
+    ESITI_FASE,
     LEASE_SECONDS,
     controllo_l0,
     esito_fase,
@@ -42,6 +43,11 @@ from app.models.regia import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.services.regia_proattivita_service import ControlloFallito, ProattivitaService
+
+COMPITI_PROATTIVI = frozenset(
+    {"classifica_mail", "classifica_documento", "verifica_atto_firmato", "bozza_perizia"}
+)
 
 
 def _now() -> datetime:
@@ -87,6 +93,10 @@ class RegiaService:
                 and workflow.manual_state_at >= job.started_at
             ):
                 raise RegiaError("Il perito ha scelto lo stato dopo l'inizio del lavoro")
+        if code == "CHIUSO" and source != "perito":
+            from app.services.regia_passaggi_service import PassaggiService
+
+            await PassaggiService.verifica(db, claim, "chiusura")
         _write_state(claim, workflow, code)
         if code == "CHIUSO" and claim.closed_at is None:
             claim.closed_at = _now()
@@ -163,6 +173,16 @@ class RegiaService:
         profile.reclaim_model = workflow["reclaim"]["modello"]
         await db.flush()
         return revision
+
+    @staticmethod
+    async def list_revisions(db: AsyncSession, tenant_id: str, claim_id: str) -> list[ClaimEstimateRevision]:
+        claim = await _claim(db, tenant_id, claim_id)
+        result = await db.execute(
+            select(ClaimEstimateRevision)
+            .where(ClaimEstimateRevision.claim_id == claim.id)
+            .order_by(ClaimEstimateRevision.revision_number.desc())
+        )
+        return list(result.scalars().all())
 
     @staticmethod
     async def approve_revision(
@@ -351,6 +371,7 @@ class RegiaService:
         created_by_user_id: str | None,
         input_json: dict | None = None,
         model_level: str | None = None,
+        idempotency_key: str | None = None,
     ) -> ProcessJob:
         claim = await _claim(db, tenant_id, claim_id)
         open_job = (
@@ -367,6 +388,10 @@ class RegiaService:
             raise RegiaError("C'è già un lavoro aperto su questa pratica")
         if phase in EXECUTION_PHASES:
             await _assert_group_approved(db, tenant_id, claim.id)
+        if job_type == "bozza_perizia":
+            from app.services.regia_passaggi_service import PassaggiService
+
+            await PassaggiService.verifica(db, claim, "stima")
         spec = COMPITI.get(job_type)
         if spec and not model_level:
             model_level = spec["start"]
@@ -381,6 +406,7 @@ class RegiaService:
             phase=phase,
             resource=resource,
             model_level=model_level,
+            idempotency_key=idempotency_key,
         )
         db.add(job)
         await db.flush()
@@ -451,15 +477,29 @@ class RegiaService:
                 query.order_by(ProcessJob.priority.desc(), ProcessJob.created_at.asc()).limit(LEASE_SCAN_LIMIT)
             )
         ).scalars().all()
-        job = next(
-            (
-                item
-                for item in pending
-                if risorsa_libera(item.resource, busy.get(item.resource or "", 0), mac_libero=mac_idle)
-            ),
-            None,
-        )
+        from app.services.regia_portali_service import PortaliService
+
+        tenant: Tenant | None = None
+        tenant_letto = False
+        attese: list[tuple[ProcessJob, list[str]]] = []
+        job = None
+        for item in pending:
+            if not risorsa_libera(item.resource, busy.get(item.resource or "", 0), mac_libero=mac_idle):
+                continue
+            # Sessioni dei portali, pausa e modalità della coda: valgono per i lavori Chrome.
+            if item.resource == "chrome" and not tenant_letto:
+                tenant, tenant_letto = await db.get(Tenant, tenant_id), True
+            ammesso, manca = PortaliService.ammette(tenant, item) if tenant else (True, [])
+            if not ammesso:
+                if manca:
+                    attese.append((item, manca))
+                continue
+            job = item
+            break
         if job is None:
+            # Un login mancante non è un errore: la pratica aspetta e il perito viene avvisato.
+            if attese:
+                await PortaliService.segnala_attesa(db, tenant, attese[0][0], attese[0][1])
             return None
         if not job.model_level and job.job_type in COMPITI:
             job.model_level = livello(job.job_type, job.retry_count, sale=job.retry_count > 0)
@@ -512,23 +552,52 @@ class RegiaService:
             job.last_error = error or "modello non disponibile"
             await db.flush()
             return job
+        if not ok and job.resource == "chrome":
+            from app.services.regia_portali_service import PortaliService
+
+            if await PortaliService.sessione_scaduta(db, job, error):
+                # Sessione scaduta: il lavoro torna in coda senza consumare un tentativo.
+                job.status = "pending"
+                job.lease_owner = None
+                job.lease_expires_at = None
+                job.available_at = now + timedelta(minutes=1)
+                job.last_error = error
+                await db.flush()
+                return job
         compito = job.job_type if job.job_type in COMPITI else ""
-        if ok and (not compito or controllo_l0(compito, payload)):
+        passed = ok and (not compito or controllo_l0(compito, payload))
+        if passed and job.job_type in COMPITI_PROATTIVI:
+            try:
+                payload = await ProattivitaService.apply_outcome(db, job, payload)
+            except ControlloFallito as exc:
+                passed, error = False, str(exc)
+        if passed:
             job.status = "completed"
-            job.outcome = "ok"
+            job.outcome = job.outcome if job.outcome in set(ESITI_FASE.values()) | {"ATTO_PRONTO"} else "ok"
             job.result_json = payload
             job.completed_at = now
             job.last_error = None
             await db.flush()
+            if job.outcome in set(ESITI_FASE.values()) or job.outcome == "ATTO_PRONTO":
+                await _apply_review_state(db, job)
+            # Il prossimo lavoro della pratica (la classificazione apre la bozza, l'atto la verifica).
+            if job.claim_id and (job.job_type in COMPITI_PROATTIVI or job.job_type == "scarica_sinistro"):
+                await ProattivitaService.plan_work(db, tenant_id=tenant_id, claim_id=job.claim_id, max_jobs=1)
             return job
         job.retry_count += 1
         job.last_error = error or "controllo non superato"
         successivo = livello(compito, job.retry_count, sale=True) if compito else None
         if successivo is None:
             job.status = "failed"
-            job.outcome = esito_fase(job.phase)
             job.completed_at = now
             job.lease_owner = None
+            if job.job_type == "classifica_mail":
+                # Mail che il modello non riesce a classificare: resta com'è, ma la UI deve dirlo.
+                # Niente Questione: non è una decisione da prendere, è un'indicazione.
+                job.outcome = "non_classificata"
+                await db.flush()
+                return job
+            job.outcome = ESITI_FASE.get(job.phase or "", "fallito")
             await RegiaService.open_question(
                 db,
                 tenant_id=tenant_id,
@@ -708,7 +777,8 @@ async def _owned_job(db: AsyncSession, tenant_id: str, job_id: str, worker_id: s
 
 
 async def _apply_review_state(db: AsyncSession, job: ProcessJob) -> None:
-    if not job.claim_id:
+    # Solo le fasi con un esito del tenant toccano lo stato: la posta e i file no.
+    if not job.claim_id or job.phase not in ESITI_FASE:
         return
     claim = await db.get(Claim, job.claim_id)
     if claim is None:

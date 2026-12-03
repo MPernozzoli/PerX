@@ -5,6 +5,13 @@ updated: 2026-12-03
 
 # Regia agenti e tenant Chiari — piano di implementazione
 
+> [!note] Proattività locale (prima versione, 2026-12-03)
+> Tre compiti L1 sul Mac — `classifica_documento`, `verifica_atto_firmato`, `bozza_perizia` — pianificati dal
+> backend e rispettosi di tutte le invarianti: vedi §3.11. Funzionano di punta in punta con dati di
+> fantasia (test backend e Swift); sui documenti reali di una pratica la lettura è stata provata in locale
+> e la bozza resta **parziale** quando un dato non è confermato dal testo. Cosa non è verificato è
+> elencato in §3.11.
+
 > [!note] Scelte del 2026-12-03
 > - **Nessuna mail formale di assegnazione.** Chiari non ne riceve, a differenza dello studio
 >   precedente: i nuovi incarichi arrivano dal rapporto SF e dall'import, non dalla posta. La
@@ -287,7 +294,7 @@ Mac come postazione principale; iPhone e iPad per supervisione, Questioni e appr
 - Cambi di IBAN o beneficiario verso terzi → sempre Questione; l'IBAN sull'atto firmato prevale
   dopo la verifica mod-97.
 - Un solo job per pratica, un solo job su Chrome.
-- Sinistri collegati: niente esecuzione finché tutte le stime del gruppo non sono approvate.
+- Sinistri collegati: niente esecuzione finché tutte le stime del gruppo non sono approvate (vale anche per i lavori `chiusura` della proattività, §3.11).
 - Gli stati scelti dal perito non vengono toccati dagli agenti; le transizioni automatiche
   dell'estensione seguono le stesse guardie di oggi.
 
@@ -350,6 +357,209 @@ testi dei documenti già estratti, posta, polizze e Bignami, Regolario in lettur
 Questione. **Nessuno strumento di approvazione.** Lo usano Claude Code, Claude da iPhone e, se
 resta, ChiariBot. Per i compiti L3 che richiedono strumenti, la Regia avvia un agente con Claude
 Agent SDK che lavora su questo MCP e chiude con un esito o una Questione.
+
+### 3.11 Proattività locale con Apple Intelligence (prima versione)
+
+Quando una pratica ha materiale nuovo, il Mac lo legge **in locale** (nessun byte esce dal dispositivo:
+testo del PDF, altrimenti l'OCR di `MediaEditorService`, etichette Vision per le foto, Apple
+Intelligence solo per interpretare il testo) e prepara il lavoro del perito. Il modello **propone**, il
+worker verifica che ogni dato sia scritto nel testo, il backend riapplica le sue regole (`regia_proattivita.py`).
+Non c'è nessuna scorciatoia: l'agente non approva, non chiude, non cambia stato e non tocca Chrome.
+
+**Compiti** (tutti L1, risorsa `modello_locale`, senza salita: se il modello non basta dopo 3 tentativi il
+passo diventa una Questione `tentativi_esauriti`; `LIVELLI_SERVITI = (L0, L1)`):
+
+| Compito | Fase | Che cosa fa | Esito / effetto |
+|---|---|---|---|
+| `classifica_documento` | `documenti` | legge i file recenti e propone un tag del vocabolario dei file di pratica (`TAG_DOCUMENTO`, gli stessi dell'app) con confidenza, fonte (`testo`, `ocr`, `immagine`, `nome_file`) e pagina | sotto 0,7 il tag è solo un suggerimento (`applicato: false`); il nome del file da solo non basta; una foto vale solo con etichette visive. Scrive `metadata_json.regia` e aggiunge il tag |
+| `verifica_atto_firmato` | `chiusura` | dalla mail classificata `atto_firmato`: l'allegato è l'atto di liquidazione? è firmato? legge IBAN, intestatario e importo | `valuta_atto_firmato`: IBAN presente nel testo e mod-97, intestatario coerente con il contraente, importo uguale alla stima in revisione. Atto non riconosciuto o non firmato, IBAN non valido/cambiato/di terzi, importo mancante o diverso → **Questione**. Altrimenti proposta di chiusura (`GET /regia/pratiche/{id}/chiusura`), registrata solo da `POST …/chiusura/conferma` del **perito**; esito `CHIUSURA_DA_RIVEDERE` |
+| `bozza_perizia` | `nuovo_incarico` | polizza → partite, massimali, franchigie/scoperti, criterio, clausole; denuncia → beni; fattura (o preventivo) → righe con importo, categoria, documento e pagina | revisione di stima non approvata, calcolata da `StimaEngine` (mai dal modello); esito `DAL_PERITO` |
+
+**Pianificazione.** `POST /api/v1/regia/pianifica` (o `ProattivitaService.plan_work`, chiamato dal worker Mac
+almeno ogni 120 s e dopo ogni compito proattivo concluso) accoda **al più un lavoro per pratica**, con
+chiave di idempotenza (`classifica_mail`, `verifica_atto_firmato`, `classifica_documento`, `bozza_perizia`
+con impronta degli id dei file), nell'ordine posta → file → bozza. La bozza parte solo con polizza
+classificata più almeno una tra denuncia/fattura/preventivo, e non se esiste già una revisione.
+Il worker scarica i materiali dal backend (`GET /regia/lavori/{id}/materiali[/{kind}/{item}]`, solo del suo
+lavoro e della sua pratica) e consegna l'esito con `POST /regia/lavori/{id}/esito`.
+
+**Esclusioni peritali (D).** `POST /regia/esclusioni` (regole pure in `valuta_esclusioni`) decide per ogni voce
+`ammessa` o no, con `motivo`, `regola`, `riferimento` e confidenza. Le categorie delle voci le assegna il modello;
+le clausole di polizza le cita il modello e il worker le accetta solo se la frase esiste nel testo letto.
+- **Escluse per natura** (anche senza clausola): danni immateriali (noleggio sostitutivo, mancato uso, fermo),
+  conseguenziali al guasto di altri componenti, opere edili/idrauliche accessorie. Con la clausola citata in
+  polizza la confidenza è alta e il riferimento va nella nota; senza, è «media» e il perito la vede da verificare.
+- **Escluse solo se la polizza le cita:** usura/vetustà, difetto del costruttore, lampade/valvole/tubi,
+  batterie, software/dati, materiale di consumo. Senza clausola restano ammesse.
+- Una categoria sconosciuta non esclude nulla. L'agente non riduce mai un importo: segna e motiva, il motore
+  di stima applica l'esclusione e il perito rivede la revisione.
+
+**Prove sul testo (worker).** Un importo di polizza vale solo se sta nel blocco della voce (dal suo nome al nome
+della voce successiva, a meno delle desinenze: «Fenomeno elettrico» = «FENOMENI ELETTRICI») **e** ha davanti
+l'etichetta giusta (`franchigia`, `somma assicurata`, `massimale`…) o è il primo importo della tabella senza
+etichetta di altro tipo (imponibile, premio, totale…): la riga accanto non basta. L'IBAN non è affidato al
+modello: si legge con una regola (IBAN italiano di 27 caratteri, qualunque spaziatura) e il mod-97, e si usa solo
+se nel documento ce n'è uno. Con più partite la scelta segue il tipo di bene (mobili → contenuto, parti
+dell'edificio → fabbricato) solo se la regola è inequivocabile; una scelta del solo modello rende la bozza parziale.
+
+**Bozza parziale.** Se un dato non è confermato (massimale e somma assicurata assenti, franchigia o scoperto
+dichiarati dal modello ma non scritti nel **blocco** della garanzia, più garanzie o partite ambigue, righe
+che non tornano con il totale scritto) la bozza non produce una revisione: restituisce
+`{"parziale": true, "mancanti": […]}` con ciò che è stato letto (partite, garanzie, beni, avvisi). Le
+righe valgono solo se ogni importo è nel documento e la somma coincide con il totale scritto; un preventivo
+senza IVA è trattato IVA inclusa con avviso. Una «partita» che coincide con una garanzia è scartata. Più
+documenti di polizza (certificato + condizioni generali) si completano a vicenda.
+
+**Invarianti che restano valide.** Nessuna approvazione dell'agente; un solo lavoro per pratica; gruppi di
+pratiche collegate: i lavori `chiusura` non partono finché il gruppo non è approvato; IBAN di terzi sempre
+al perito; `classifica_mail` non sale più a L3 (nessuno lo serve) e dopo i tentativi apre una Questione.
+
+**Apple Intelligence: fatti verificati sul Mac.** Contesto di 8192 token (estratti di polizza ≤ ~5500
+caratteri, con gli spazi delle tabelle compattati: le file di spazi dei PDF lo saturano); allegati di
+immagini/PDF non supportati dal modello (si passa il testo letto e le etichette Vision); le risposte possono
+avere recinti ``` (estratti dal worker); Vision legge come «testo» anche una firma, con confidenza 1,0;
+classificazione ~10 s/file, bozza ~80–95 s per pratica (otto domande al modello).
+
+**Non verificato / aperto.**
+- PostgreSQL (lock advisory, migrazioni): i test girano su SQLite.
+- Firma sull'atto: euristica «inchiostro vicino a `firma` / `per il Contraente`» (non il testo stampato, che si
+  riconosce perché è nel testo nativo della pagina). Provata su un atto reale con testo nativo (firma a mano
+  rilevata, copia senza firma non rilevata) e su pagine sintetiche; **non** provata su scansioni reali (l'OCR del
+  harness non è quello dell'app) né sulla validità crittografica di una firma digitale (`/ByteRange` rilevato soltanto).
+- Foto: solo etichette Vision; `MLXVisionService` non è collegato.
+- Qualità sui documenti reali (una pratica di prova, solo in locale): atto firmato letto per intero (IBAN, intestatario,
+  importo, firma); bozza con beni, massimale (15.000), partita (Contenuto 30.000, scelta per regola) e righe del
+  preventivo corretti, ma **parziale**: la franchigia (150) sta in una tabella delle condizioni generali che il
+  modello non ha letto, e un valore sbagliato (200, la riga accanto) è stato scartato dalle prove invece di entrare
+  nel calcolo. Il modello è non deterministico: lo stesso documento può dare letture diverse da una volta
+  all'altra, per questo conta la verifica sul testo e non la sua risposta. Serve un benchmark (P2.5).
+- Hash economico: Swift e Python non hanno ancora un test «due motori» (P3.2).
+- Trigger: oggi il pianificatore parte dal worker (polling), da Gmail (dopo una sync con mail nuove) e dallo scarico completato (§3.12); non dagli upload dei singoli file.
+- `mac_idle` resta `!NSApp.isActive` (P2.3).
+- I compiti composti qui sopra non sostituiscono `estrai_iban`, `tipo_foto`, `leggi_polizza`, `input_stima`
+  della scala: li usano come passi (IBAN da `verifica_atto_firmato`, tag foto da `classifica_documento`,
+  polizza e input stima da `bozza_perizia`). Da decidere se rinominarli.
+- La Sala regia non mostra ancora le Questioni dell'agente in Dashboard (D7).
+
+**File.** Backend: `app/domain/regia_proattivita.py` (regole pure), `app/services/regia_proattivita_service.py`,
+`app/domain/regia_scala.py`, `app/api/v1/routes_regia.py`. Mac: `PerX/Services/Regia/Proattivita/`
+(`RegiaProve`, `RegiaFile`, `RegiaLettore`, `RegiaCompiti` — classificazione e atto —, `RegiaBozza`) e
+`RegiaWorker.swift`. Test: `backend/tests/test_regia_proattivita*.py`, `PerXTests/RegiaProattivitaTests.swift`.
+
+### 3.12 Passaggi, avvio automatico e chiusura automatica (2026-12-03)
+
+Indicazioni del perito sulla proattività, implementate nel backend (`app/domain/regia_passaggi.py`,
+`regia_passaggi_service.py`) e nel worker del Mac.
+
+**Passaggi = controllo delle fasi.** Stesso modello di Sinistri Chiari (`dbio.PASSAGGI`), in
+`claim_workflows.passages_json`: `scheda_sf`, `download`, `lettura`, `reclaim`, `perizia_sf`, `pagina_sf`,
+`caricamento`, `documenti`, `foto`, `chiusura_sf`; stati `non_compilato`, `in_compilazione`, `parziale`, `pronto`,
+`errore`. Li aggiornano estensione, agenti e perito (`POST /regia/pratiche/{id}/passaggi/{passaggio}`; il «pronto»
+del perito prevale, un agente non declassa un «pronto»). Il backend impone l'ordine:
+
+| Azione | Blocco |
+|---|---|
+| bozza di perizia (`enqueue_job`) | `scheda_sf` e `download` devono essere `pronto` |
+| invio dell'atto (`/claims/{id}/atto/send` e `upload-and-send`) | serve una stima salvata |
+| `set_state(CHIUSO)` da un agente | `reclaim`, `perizia_sf`, `pagina_sf`, `caricamento`, `documenti`, `foto`, `chiusura_sf` tutti `pronto` (il perito può sempre chiudere a mano) |
+
+Le pratiche senza passaggi (inserite a mano) non sono bloccate: il gate vale per chi è «tracciato».
+`GET /regia/pratiche/{id}/passaggi` dice a chi lavora che cosa è fatto: `da_fare` = `salta` (pronto non si rifà),
+`completa` (parziale: solo le parti mancanti), `fai`. L'agente di chiusura legge questo prima di agire (es. ReClaim già
+`pronto`: non lo ricompila). Lo stesso endpoint restituisce l'**avanzamento** (attività in corso dedotta dal lavoro
+aperto: «Scarico documenti e foto dal sinistro», «Analizzo i documenti», «Valuto la stima», «Verifico l'atto
+firmato»; passaggi pronti su 10; blocchi per azione), pronto da mostrare in UI.
+
+**Sinistro nuovo.** `POST /claims` (l'estensione è l'unico punto d'ingresso per Chiari) chiama `avvia_scarico`: passaggi
+a zero e un lavoro `scarica_sinistro` (risorsa `chrome`, coda unica dell'estensione) con chiave idempotente. Solo studi
+col profilo Chiari. Quando l'estensione segna `scheda_sf` e `download` (anche `parziale`), la pratica passa da sola
+agli agenti locali: classificazione dei file → `lettura` (pronta se lo scarico è completo, altrimenti parziale) → bozza.
+Una bozza completa e senza avvisi porta lo stato a **ATTO_PRONTO**; con avvisi o criticità, **DAL_PERITO**; a tentativi
+esauriti, Questione e DAL_PERITO. L'approvazione della stima resta del perito.
+
+**Trigger.** Dopo una sync Gmail che importa mail (`plan_on_event`) e al completamento dello scarico; il polling del
+worker resta come rete di sicurezza.
+
+**Mail e Questioni.** Il modello può aggiungere `escalare` {tipo, motivo} alla classificazione (contestazione della
+stima, chiarimenti dopo la chiusura, minaccia di revoca…): se il motivo è scritto, il backend apre una Questione
+`mail_<tipo>`. Margine ampio per scelta, senza elenco rigido. Una mail che il modello non riesce a classificare dopo i
+tentativi non apre Questioni: il lavoro `classifica_mail` finisce `failed` con esito `non_classificata`, da mostrare in
+UI come «non classificata dal sistema».
+
+**Chiusura.** Atto firmato, IBAN confermato dalle prove (mod-97, intestatario coerente, nessun cambio), stima
+**approvata**, nessuna Questione aperta e nessun avviso → l'IBAN si registra da solo e lo stato diventa `DA_CHIUDERE`
+(l'esecuzione su ReClaim/SF resta all'estensione, coda unica). Ogni altro caso resta una proposta
+(`CHIUSURA_DA_RIVEDERE`) che conferma il perito; vale anche per le pratiche che finiscono in «da chiudere» da un timer
+dei solleciti. Regola pura: `chiusura_automatica_ammessa`.
+
+**Non ancora fatto.** UI (Dashboard: mail e sinistri subito visibili, avanzamento in tempo reale, «non
+classificata»), esecutore del lavoro `scarica_sinistro` nell'estensione, scrittura dei passaggi di chiusura da parte
+dell'estensione, stato «da gestire» con substato manuale per i fallimenti totali, gate dell'atto lato app Mac/Lite.
+
+### 3.13 Sessioni dei portali e parità con il cruscotto (2026-12-03)
+
+**Portali.** Come nel cruscotto (`leggi_portali`, `registra_portale`, `attendi_portale`): Salesforce serve a scaricare e
+lavorare, ReClaim solo alle chiusure; senza sessione la pratica **aspetta, non va in errore**. Stato per studio in
+`tenants.settings_json["regia_coda"]` (nessuna migrazione): `GET /regia/portali` (portali, `serve_login`, pausa,
+modalità, avviso), `POST /regia/portali/{salesforce|reclaim}` (l'estensione segnala `attiva`/`scaduta`/`assente`; la
+`conferma` è del perito e, come nel cruscotto, resta finché l'estensione non vede il login), `POST /regia/coda`
+(`sospendi`, `riprendi`, `segue` = aperture/chiusure/entrambe, `procedi`; solo perito). `lease_next` non assegna un lavoro
+Chrome se la coda è sospesa, se la modalità non lo segue o se manca una sessione necessaria: registra l'avviso della
+coda («Serve il login su ReClaim: la chiusura è ferma finché non accedi») e invia **una** notifica push al perito per ogni
+cambio. Se l'estensione trova la sessione scaduta a metà lavoro (`report_esito` con testo tipo «la scheda ReClaim chiede
+il login»), il lavoro torna in coda senza consumare un tentativo. Quando il login torna l'avviso sparisce e la coda
+riparte da sola. App Mac: sezione «Portali» in Sala regia (chip connesso/non connesso, avviso, pausa, procedi, segue).
+Il cruscotto resta il riferimento finché l'estensione non parla con PerX.
+
+**Parità con il cruscotto — censimento.** Fonte: `coda.py`, `server.py`, `CLAUDE.md` di Sinistri Chiari.
+
+| Caso del cruscotto | PerX oggi |
+|---|---|
+| Una pratica alla volta per Chrome e per il modello locale | Coperto (`CAPACITA`, lease serializzato) |
+| 3 tentativi poi perito; destinazione per fase (DAL_PERITO / STIMA_DA_RIVEDERE / CHIUSURA_DA_RIVEDERE) | Coperto |
+| Lo stato scelto dal perito prevale su quello dell'agente; meta-stati non impostabili | Coperto (`manual_state_at`, `META_STATES`) |
+| Importo già proposto: nessun atto sotto, salvo eccezione | Coperto (`liquidabile_consentito`) |
+| Approvazione solo se cambia l'hash economico; vale l'ultima stima | Coperto lato backend; test «due motori» Swift/Python da fare (P3.2) |
+| IBAN dell'atto firmato: mod-97, intestatario, terzi/cambio → perito | Coperto |
+| Sinistri collegati: stima e chiusura insieme | Coperto per approvazione e chiusura; la coda non «segnala» i gruppi come il cruscotto |
+| Atto firmato su pratica già chiusa: niente riepilogo/ReClaim | **Coperto ora** (non si verifica); le mail restano da leggere |
+| Attesa sopralluogo: gli agenti non fanno la perizia | **Coperto ora** |
+| Pausa/ripresa coda, «solo aperture/chiusure», «Procedi», avviso della coda | **Coperto ora** (§3.13); manca lo «stop» che rilascia le pratiche |
+| Sessioni Salesforce/ReClaim e attesa senza errore | **Coperto ora** |
+| Passaggi per pratica, «pronto non si rifà» | Coperto (§3.12) |
+| Da lavorare = nuovi senza stima; coda che prende DA_CHIUDERE con chiusura prevista | **Manca** il pianificatore dei lavori Chrome (nessuno crea `compila_portale`) e il campo «chiusura prevista» nel flusso |
+| Chrome occupato da agenti cloud (precedenza) e presenza degli agenti | Manca |
+| Mac occupato / Ollama in pausa; il Mac deve essere inattivo | Parziale (`mac_idle` = `!NSApp.isActive`, P2.3); manca la pausa del modello |
+| Riapertura (stesso numero compagnia, riferimento nuovo) | Manca |
+| Controlli del PDF relazione prima di allegarla (`relazione-controlla.py`, segnaposto `{!…}`) | **Coperto ora** (§3.14): `chiari_relazione.controlla_relazione` + `POST /regia/relazione/controlla` (testo estratto dal PDF). Manca solo l'estrazione del PDF e l'aggancio al `controllo_l0` |
+| Catalogo frasi (negative, riserve, rivalsa, casi limite), foto una per una con tipo ammesso | **Frasi coperte** (§3.14, `chiari_frasi.py`, `GET /regia/frasi`); foto: classificazione con etichette Vision, il vocabolario `tipo` non è ancora imposto |
+| Regole di stima (liquidabile zero = senza stima, intervento sul bene, simplo > CGA, indicizzata, franchigia solo FE) | **Testi e avvisi coperti** (§3.14, `chiari_testi.py`); il calcolo resta in `StimaEngine`/`chiari_stima.py` |
+| Fatturazione diversa dallo standard | **Coperto ora** (§3.14): 25 € a sinistro, 5 € senza seguito, override del perito con motivo |
+| Schede Chrome (solo ReClaim + una SF), ricarica scheda sospesa e 3 tentativi | Lato estensione, non portato |
+| Mail a colleghi interni con numero sinistro come link; firma di studio sulle mail create | Manca |
+
+Le righe «Manca» sono le prossime da portare, in quest'ordine di valore: pianificatore dei lavori Chrome (aperture e
+chiusure) con le regole di destinazione, riapertura, presenza/cloud su Chrome, stop della coda: la coda e la gestione
+dell'estensione si fanno per ultime, al momento di migrare il lavoro dal cruscotto all'app (decisione 2026-12-03).
+
+### 3.14 Relazione, catalogo frasi, testi di stima e fatturazione (2026-12-03)
+
+- **Controllo relazione** (`domain/chiari_relazione.py`): funzione pura sul testo estratto dal PDF (campi vuoti,
+  segnaposto `{!…}`, riserva «in quanto» vuota, somma assicurata a 0, negativa senza riserva, collegati/beni comuni,
+  parere «Non favorevole» vietato, sezioni pagamento e tendine). `POST /regia/relazione/controlla`
+  `{testo, negativa, collegati, beni_comuni}` → `{ok, problemi}`.
+- **Catalogo frasi** (`domain/chiari_frasi.py`): negative (con riserva, accompagnatoria, conclusioni), note dei casi
+  limite, rivalsa, comunicazioni; `GET /regia/frasi`. Le frasi sono dello studio: potranno passare a configurazione per tenant.
+- **Testi di stima** (`domain/chiari_testi.py`): testo delle negative (limite 1000 caratteri della nota ReClaim),
+  indennizzo nullo, frasi di esclusione per motivo, beni comuni, conclusioni dei casi limite, accompagnatoria
+  conservativa, avvisi, importo già proposto (dopo un atto inviato non si offre meno).
+- **Fatturazione** (`domain/chiari_fatturazione.py`, `regia_fatturazione_service.py`): 25,00 € per sinistro chiuso,
+  5,00 € per le chiuse senza seguito (`chiusura_senza_seguito`, `chiusura_richiesta_da_familiare`); tariffe per studio in
+  `tenants.settings_json["fatturazione"]`; override per pratica con motivo in `claims.metadata_json["fatturazione"]`
+  (`{importo, motivo, da, data}`, solo perito). `GET /regia/fatturazione?anno&mese` (fatturato, senza seguito, fuori
+  standard), `GET|POST|DELETE /regia/pratiche/{id}/fatturazione`.
+- **UI Mac** (Sala regia, `RegiaFatturazioneRelazioneViews.swift`): fatturato del mese con override per riferimento pratica (motivo obbligatorio) e «Controllo relazione» (sceglie il PDF, il testo è estratto in locale con PDFKit e controllato dal backend).
+- Non ancora: UI su Lite/iPad, aggancio automatico del controllo al flusso di chiusura, vocabolario `tipo` delle foto imposto.
 
 ## 4. Modello dati (backend)
 
@@ -792,7 +1002,7 @@ Da fare prima di dare al perito (o a un agente) qualunque lavoro automatico.
 - *Chi.* codice. *Dim.* M. *Dip.* P0.1, P1.6.
 
 **P2.2 — Primo compito L1 reale: classificazione con FoundationModels**
-- *Stato (2026-12-03): parziale.* Il worker distingue «modello non disponibile» (rinviato, nessun tentativo consumato) da «risposta non valida» (errore: il backend conta il tentativo e sale di livello, prima restava rinviata per sempre). Mancano `@Generable`, il controllo che i dati compaiano nel testo e la prova su mail reali.
+- *Stato (2026-12-03): parziale; per i compiti della proattività (§3.11) il controllo che i dati compaiano nel testo c'è.* Il worker distingue «modello non disponibile» (rinviato, nessun tentativo consumato) da «risposta non valida» (errore: il backend conta il tentativo e sale di livello, prima restava rinviata per sempre). Mancano `@Generable`, il controllo che i dati compaiano nel testo e la prova su mail reali.
 - *Problema (verificato).* `RegiaWorker` per L0 rimanda indietro i campi dell'input e per L1–L3
   risponde «rinviato»: nessun modello viene chiamato.
 - *Intervento.* Per `classifica_mail`: sessione `SystemLanguageModel` con istruzioni dalle regole

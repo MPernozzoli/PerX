@@ -3,7 +3,9 @@ from app.domain.regia_scala import controllo_l0, esito_fase, istruzioni, livello
 
 def test_mail_starts_at_l1_and_climbs_after_a_failed_check():
     assert livello("classifica_mail", 0, sale=False) == "L1"
-    assert livello("classifica_mail", 1, sale=True) == "L3"
+    # Senza un worker L3 un secondo tentativo resta a L1: non si lascia il lavoro in coda per sempre.
+    assert livello("classifica_mail", 1, sale=True) == "L1"
+    assert livello("classifica_mail", 1, sale=True, serviti=("L0", "L1", "L2", "L3")) == "L3"
     assert livello("classifica_mail", 3, sale=True) is None
 
 

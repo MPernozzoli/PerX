@@ -364,6 +364,11 @@ class GmailSyncService:
         settings_json["last_sync_at"] = datetime.now(timezone.utc).isoformat()
         settings_json.pop("last_error", None)
         mailbox.settings_json = settings_json
+        if imported:
+            # Mail nuove: la Regia le prende subito in carico (classificazione), senza attendere il polling.
+            from app.services.regia_proattivita_service import ProattivitaService
+
+            await ProattivitaService.plan_on_event(db, tenant_id=mailbox.tenant_id)
         return imported
 
     @staticmethod

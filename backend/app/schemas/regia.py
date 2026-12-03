@@ -157,3 +157,51 @@ class SignedIbanRequest(BaseModel):
     iban: str
     beneficiary: str | None = None
     amount: Decimal | None = None
+
+
+class PassaggioRequest(BaseModel):
+    stato: str
+    nota: str | None = Field(default=None, max_length=300)
+
+
+class PortaleRequest(BaseModel):
+    stato: str
+
+
+class FatturazioneRequest(BaseModel):
+    importo: float
+    motivo: str
+
+
+class RelazioneControlloRequest(BaseModel):
+    testo: str
+    negativa: bool = False
+    collegati: bool = False
+    beni_comuni: bool = False
+
+
+class CodaComandoRequest(BaseModel):
+    comando: str
+    valore: str | None = None
+
+
+class EsclusioneVoce(BaseModel):
+    id: str
+    descrizione: str | None = None
+    categoria: str | None = None
+
+
+class EsclusioniRequest(BaseModel):
+    voci: list[EsclusioneVoce] = Field(max_length=200)
+    clausole: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+
+
+class RevisionSummary(BaseModel):
+    id: str
+    revision_number: int
+    liquidabile: Decimal | None
+    economic_hash: str | None
+    approved_at: datetime | None
+    superseded_at: datetime | None
+
+    model_config = {"from_attributes": True}

@@ -41,6 +41,20 @@ class AttoSendResponse(BaseModel):
 router = APIRouter()
 
 
+async def _require_estimate_before_act(db: AsyncSession, tenant_id: str, claim_id: str) -> None:
+    """L'atto non parte senza una stima salvata (solo per le pratiche seguite dai passaggi)."""
+    from app.services.regia_passaggi_service import PassaggiService
+    from app.services.regia_service import RegiaError
+
+    claim = await ClaimService.get_claim(db, tenant_id, claim_id)
+    if not claim:
+        return
+    try:
+        await PassaggiService.verifica(db, claim, "invio_atto")
+    except RegiaError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("", response_model=ClaimResponse, status_code=status.HTTP_201_CREATED)
 async def create_claim(
     claim_data: ClaimCreate,
@@ -51,7 +65,17 @@ async def create_claim(
     claim = await ClaimService.create_claim(
         db, current_user.tenant_id, claim_data, current_user.id
     )
-    return ClaimResponse.model_validate(claim)
+    response = ClaimResponse.model_validate(claim)
+    # Sinistro nuovo (per Chiari arriva solo dall'estensione): parte lo scarico, poi gli agenti locali.
+    # Un errore qui non deve far fallire la creazione: il perito può richiederlo da /regia/.../scarico.
+    try:
+        from app.services.regia_passaggi_service import PassaggiService
+
+        await PassaggiService.avvia_scarico(db, tenant_id=current_user.tenant_id, claim_id=claim.id)
+        await db.commit()
+    except Exception:  # noqa: BLE001
+        await db.rollback()
+    return response
 
 
 @router.get("", response_model=ClaimListResponse)
@@ -424,6 +448,7 @@ async def send_atto_to_insured(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    await _require_estimate_before_act(db, current_user.tenant_id, claim_id)
     try:
         result = await PortalService.send_act_to_insured(
             db,
@@ -462,6 +487,7 @@ async def upload_and_send_atto(
     claim = await ClaimService.get_claim(db, current_user.tenant_id, claim_id)
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
+    await _require_estimate_before_act(db, current_user.tenant_id, claim_id)
 
     content = await file.read()
     if not content:

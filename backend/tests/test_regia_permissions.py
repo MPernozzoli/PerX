@@ -15,6 +15,7 @@ from app.core.security import create_access_token
 from app.models.claim import Claim
 from app.models.regia import ClaimEstimateRevision
 from app.models.user import User
+from app.services.regia_proattivita_service import ProattivitaService
 from app.services.regia_service import RegiaError, RegiaService
 
 
@@ -223,3 +224,42 @@ def test_the_latest_revision_can_be_approved_once():
         RegiaService.approve_revision(_RevisionDb(latest, 2), tenant_id="tenant-1", revision_id=latest.id, user=perito)
     )
     assert again.approved_at == first
+
+
+def test_worker_token_cannot_confirm_a_closure_proposal(client, owner, monkeypatch):
+    calls = []
+
+    async def blocked(*args, **kwargs):
+        calls.append(1)
+        raise RegiaError("Nessuna proposta di chiusura pronta da confermare")
+
+    monkeypatch.setattr(ProattivitaService, "confirm_closure", staticmethod(blocked))
+    path = "/regia/pratiche/c-1/chiusura/conferma"
+    assert client.post(path, headers=_worker(owner)).status_code == 403
+    assert calls == []
+    assert client.post(path, headers=_human(owner)).status_code == 409  # la sessione del perito arriva al servizio
+    assert len(calls) == 1
+
+
+def test_worker_token_can_plan_read_materials_and_use_the_exclusion_table(client, owner, monkeypatch):
+    seen = {}
+
+    async def fake_plan(db, **kwargs):
+        seen["plan"] = kwargs
+        return []
+
+    async def fake_materials(db, **kwargs):
+        seen["materials"] = kwargs
+        return {"items": []}
+
+    monkeypatch.setattr(ProattivitaService, "plan_work", staticmethod(fake_plan))
+    monkeypatch.setattr(ProattivitaService, "job_materials", staticmethod(fake_materials))
+    headers = _worker(owner)
+    assert client.post("/regia/pianifica", headers=headers).json() == {"creati": []}
+    assert seen["plan"]["tenant_id"] == "tenant-1"
+    assert client.get("/regia/lavori/j-1/materiali?worker_id=mac-1", headers=headers).status_code == 200
+    assert seen["materials"] == {"tenant_id": "tenant-1", "job_id": "j-1", "worker_id": "mac-1"}
+    body = {"voci": [{"id": "a", "categoria": "danno_immateriale"}], "clausole": []}
+    answer = client.post("/regia/esclusioni", json=body, headers=headers)
+    assert answer.status_code == 200 and answer.json()["decisioni"][0]["ammessa"] is False
+    assert client.get("/regia/lavori/j-1/materiali/segreto/x?worker_id=mac-1", headers=headers).status_code == 404

@@ -27,8 +27,14 @@ def run(tmp_path):
 
     async def go(jobs, *calls):
         async with engine.begin() as conn:
+            await conn.run_sync(lambda sync: Tenant.__table__.create(sync))
             await conn.run_sync(lambda sync: ProcessJob.__table__.create(sync))
         async with factory() as db:
+            # Salesforce connesso: i lavori Chrome di questi test non aspettano un login.
+            db.add(Tenant(
+                id="t-1", name="Studio", slug="prova",
+                settings_json={"regia_coda": {"portali": {"salesforce": {"attiva": True, "fonte": "estensione"}}}},
+            ))
             db.add_all(jobs)
             await db.commit()
         results = []
