@@ -31,24 +31,24 @@ def test_parse_gmail_message_keeps_chiari_reference():
             "mimeType": "multipart/alternative",
             "headers": [
                 {"name": "From", "value": "Studio <studio@vittoria.it>"},
-                {"name": "To", "value": "Massimo <massimo.pernozzoli@chiarisrl.it>"},
-                {"name": "Subject", "value": "Incarico 26-602322"},
+                {"name": "To", "value": "Massimo <perito@studio.example>"},
+                {"name": "Subject", "value": "Incarico 26-123456"},
             ],
             "parts": [
                 {
                     "mimeType": "text/plain",
-                    "body": {"data": _encoded("Testo pratica 26-602322")},
+                    "body": {"data": _encoded("Testo pratica 26-123456")},
                 }
             ],
         },
     }
     parsed = parse_gmail_message(message)
-    assert parsed["references"] == ["26-602322"]
+    assert parsed["references"] == ["26-123456"]
     assert parsed["from_address"] == "studio@vittoria.it"
-    assert parsed["to_addresses"] == ["massimo.pernozzoli@chiarisrl.it"]
+    assert parsed["to_addresses"] == ["perito@studio.example"]
     assert parsed["mailbox"] == "INBOX"
     assert parsed["is_read"] is False
-    assert "26-602322" in parsed["body_text"]
+    assert "26-123456" in parsed["body_text"]
 
 
 def test_parse_sent_message_is_outgoing():
@@ -60,7 +60,7 @@ def test_parse_sent_message_is_outgoing():
         "payload": {
             "mimeType": "text/plain",
             "headers": [
-                {"name": "From", "value": "massimo.pernozzoli@chiarisrl.it"},
+                {"name": "From", "value": "perito@studio.example"},
                 {"name": "To", "value": "cliente@example.com"},
                 {"name": "Subject", "value": "Riscontro"},
             ],
@@ -75,36 +75,36 @@ def test_parse_sent_message_is_outgoing():
 
 def _claims() -> list[ClaimMailKey]:
     return [
-        ClaimMailKey("a", "26-602322", "1.825.26.00637", "Condominio Galleria"),
-        ClaimMailKey("b", "26-604581", "1.159.26.01145", "Calabrese Anna"),
-        ClaimMailKey("c", "26-601988", "1.F53.26.01235", "Condominio Aurora"),
-        ClaimMailKey("d", "26-600001", "1.026.26.00310", "Zannelli Maria Grazia"),
-        ClaimMailKey("e", "26-600002", "1.026.26.00311", "Zannelli Maria Grazia"),
+        ClaimMailKey("a", "26-123456", "1.000.26.00001", "Condominio Orchidea"),
+        ClaimMailKey("b", "26-123457", "1.000.26.00002", "Rossi Anna"),
+        ClaimMailKey("c", "26-123458", "1.A00.26.00003", "Condominio Zefiro"),
+        ClaimMailKey("d", "26-600001", "1.000.26.00004", "Bianchi Maria Grazia"),
+        ClaimMailKey("e", "26-600002", "1.000.26.00005", "Bianchi Maria Grazia"),
     ]
 
 
 def test_mail_match_prefers_internal_reference():
     found = match_mail_to_claims(
         _claims(),
-        "Invio Atto - rif 26-602322",
-        "Numero 1.159.26.01145 per Calabrese Anna",
+        "Invio Atto - rif 26-123456",
+        "Numero 1.000.26.00002 per Rossi Anna",
     )
     assert found.source == "riferimento"
     assert [item.id for item in found.claims] == ["a"]
-    assert found.sinistro_ref == "26-602322"
+    assert found.sinistro_ref == "26-123456"
 
 
 def test_mail_match_uses_company_number_when_reference_is_missing():
-    found = match_mail_to_claims(_claims(), "Sollecito", "Sinistro 825.26.00637")
+    found = match_mail_to_claims(_claims(), "Sollecito", "Sinistro 000.26.00001")
     assert found.source == "numero_compagnia"
     assert [item.id for item in found.claims] == ["a"]
 
-    letter = match_mail_to_claims(_claims(), "1.F53.26.01235", "")
+    letter = match_mail_to_claims(_claims(), "1.A00.26.00003", "")
     assert [item.id for item in letter.claims] == ["c"]
 
 
 def test_mail_match_uses_insured_name_last():
-    found = match_mail_to_claims(_claims(), "Documenti", "Per il condominio Galleria, in allegato.")
+    found = match_mail_to_claims(_claims(), "Documenti", "Per il condominio Orchidea, in allegato.")
     assert found.source == "nome_assicurato"
     assert [item.id for item in found.claims] == ["a"]
 
@@ -112,7 +112,7 @@ def test_mail_match_uses_insured_name_last():
 def test_mail_match_keeps_the_more_specific_name():
     found = match_mail_to_claims(
         _claims(),
-        "Condominio Galleria e Condominio Aurora",
+        "Condominio Orchidea e Condominio Zefiro",
         "",
     )
     assert found.source == "nome_assicurato"
@@ -146,7 +146,7 @@ def test_relink_scans_past_unmatched_first_page():
             Email(
                 id=f"{index:03}", tenant_id="tenant", message_id=f"gmail:{index}",
                 from_address="sender@example.com", received_at=datetime.now(timezone.utc),
-                subject="26-602322" if index == 200 else "Messaggio senza riferimenti",
+                subject="26-123456" if index == 200 else "Messaggio senza riferimenti",
                 raw_headers='{"match": null, "sinistroRef": null}',
             )
             for index in range(201)
@@ -157,13 +157,13 @@ def test_relink_scans_past_unmatched_first_page():
         assert count == 201
         link = session.query(EmailClaimLink).one()
         assert (link.email_id, link.claim_id) == ("200", "a")
-        assert json.loads(session.get(Email, "200").raw_headers)["sinistroRef"] == "26-602322"
+        assert json.loads(session.get(Email, "200").raw_headers)["sinistroRef"] == "26-123456"
 
 
 def test_mail_match_skips_two_different_names_of_the_same_length():
     claims = [
-        ClaimMailKey("a", "26-602322", "1.825.26.00637", "Rossi Mario"),
-        ClaimMailKey("b", "26-604581", "1.159.26.01145", "Verdi Lucia"),
+        ClaimMailKey("a", "26-123456", "1.000.26.00001", "Rossi Mario"),
+        ClaimMailKey("b", "26-123457", "1.000.26.00002", "Verdi Lucia"),
     ]
     found = match_mail_to_claims(claims, "Rossi Mario e Verdi Lucia", "")
     assert found.source is None
@@ -174,11 +174,11 @@ def test_pubsub_push_decodes_mailbox_and_history():
     from app.services.gmail_sync_service import decode_pubsub_push
 
     raw = base64.urlsafe_b64encode(
-        b'{"emailAddress":"Massimo.Pernozzoli@chiarisrl.it","historyId":"42"}'
+        b'{"emailAddress":"Perito@Studio.example","historyId":"42"}'
     ).decode().rstrip("=")
     note = decode_pubsub_push({"message": {"data": raw, "messageId": "m1"}})
     assert note == {
-        "email": "massimo.pernozzoli@chiarisrl.it",
+        "email": "perito@studio.example",
         "history_id": "42",
         "message_id": "m1",
     }
@@ -293,7 +293,7 @@ def test_attachment_download_retries_then_stores(monkeypatch):
     monkeypatch.setattr("app.services.gmail_sync_service._pause_before_attachment_retry", no_pause)
 
     db = _SyncDb()
-    email = Email(id="mail-1", raw_headers=json.dumps({"gmailId": "g1", "sinistroRef": "26-602322"}))
+    email = Email(id="mail-1", raw_headers=json.dumps({"gmailId": "g1", "sinistroRef": "26-123456"}))
     asyncio.run(
         _store_attachments(
             db,
@@ -311,7 +311,7 @@ def test_attachment_download_retries_then_stores(monkeypatch):
     stored = [item for item in db.added if isinstance(item, Attachment)]
     assert len(stored) == 1
     assert stored[0].file_name == "relazione.pdf"
-    assert json.loads(email.raw_headers)["sinistroRef"] == "26-602322"
+    assert json.loads(email.raw_headers)["sinistroRef"] == "26-123456"
     assert "attachmentsOnGmail" not in json.loads(email.raw_headers)
 
 
@@ -354,7 +354,7 @@ def test_recovery_stores_attachment_missed_on_first_import(monkeypatch):
         tenant_id="tenant",
         message_id="gmail:g1",
         provider_id="g1",
-        raw_headers=json.dumps({"gmailId": "g1", "sinistroRef": "26-602322"}),
+        raw_headers=json.dumps({"gmailId": "g1", "sinistroRef": "26-123456"}),
     )
 
     class _Emails:
@@ -410,7 +410,7 @@ def test_recovery_stores_attachment_missed_on_first_import(monkeypatch):
     assert stored[0].file_name == "relazione.pdf"
     metadata = json.loads(email.raw_headers)
     assert metadata["attachmentsChecked"] is True
-    assert metadata["sinistroRef"] == "26-602322"
+    assert metadata["sinistroRef"] == "26-123456"
     assert "attachmentsOnGmail" not in metadata
 
 
@@ -454,6 +454,6 @@ def test_attachment_recovery_stops_after_three_fetch_failures(monkeypatch):
 
 
 def test_same_insured_name_links_every_practice():
-    found = match_mail_to_claims(_claims(), "Zannelli Maria Grazia", "")
+    found = match_mail_to_claims(_claims(), "Bianchi Maria Grazia", "")
     assert found.source == "nome_assicurato"
     assert [item.id for item in found.claims] == ["d", "e"]
