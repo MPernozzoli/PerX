@@ -381,3 +381,50 @@ def test_lease_is_granted_off_postgres(monkeypatch):
             return granted
 
     assert asyncio.run(scenario()) is True
+
+
+# ------------------------------------------- one ring per phone call
+
+def test_webhooks_of_the_same_call_are_handled_one_at_a_time(monkeypatch):
+    from app.services import livekit_webhook_service as lw
+
+    active = {}
+    peak = {}
+
+    async def fake_handle(self, db, payload, started):
+        room = payload["room"]["name"]
+        active[room] = active.get(room, 0) + 1
+        peak[room] = max(peak.get(room, 0), active[room])
+        await asyncio.sleep(0.05)
+        active[room] -= 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(lw.LiveKitWebhookService, "_handle", fake_handle)
+    service = lw.LiveKitWebhookService.__new__(lw.LiveKitWebhookService)
+
+    def payload(room, n):
+        return {"id": f"evt-{room}-{n}", "event": "participant_joined", "room": {"name": room}}
+
+    async def scenario():
+        db = _FakeDb()
+        await asyncio.gather(
+            *[service.handle(db, payload("call-A", n)) for n in range(6)],
+            *[service.handle(db, payload("call-B", n)) for n in range(6)],
+        )
+
+    asyncio.run(scenario())
+    assert peak == {"call-A": 1, "call-B": 1}  # serialized per call, parallel across calls
+
+
+def test_duplicate_sessions_of_one_provider_call_ring_once():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.services.communication_service import CommunicationService
+
+    def row(sid, provider_id, minute):
+        return SimpleNamespace(id=sid, provider_session_id=provider_id,
+                               created_at=datetime(2026, 12, 3, 10, minute, tzinfo=timezone.utc)), f"call-{sid}"
+
+    rows = [row("s2", "sip-1", 2), row("s1", "sip-1", 1), row("s3", "sip-2", 3), row("s4", None, 4), row("s5", None, 5)]
+    kept = [r[0].id for r in CommunicationService._one_row_per_provider_call(rows)]
+    assert kept == ["s5", "s4", "s3", "s1"]  # newest first, one session per SIP call

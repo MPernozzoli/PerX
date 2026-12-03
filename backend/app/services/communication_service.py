@@ -429,9 +429,39 @@ class CommunicationService:
                 notification_actions=self.notification_actions(has_claim=bool(session.claim_id)),
                 created_at=session.created_at,
             )
-            for session, call_id in result.all()
+            for session, call_id in self._one_row_per_provider_call(result.all())
         ]
         return CommunicationIncomingCallListResponse(items=items)
+
+    @staticmethod
+    async def _sip_leg_in_use_elsewhere(db: AsyncSession, session: CommunicationSession) -> bool:
+        """True when another session on the same LiveKit room is already answered."""
+        if not session.livekit_room_name:
+            return False
+        other = await db.execute(
+            select(CommunicationSession.id).where(
+                CommunicationSession.livekit_room_name == session.livekit_room_name,
+                CommunicationSession.id != session.id,
+                CommunicationSession.state.in_([_PSTN_INBOUND_CONNECTING_STATE, "active"]),
+            ).limit(1)
+        )
+        return other.scalar_one_or_none() is not None
+
+    @staticmethod
+    def _one_row_per_provider_call(rows):
+        """A single phone call must ring once: collapse sessions that carry the
+        same provider call id (defence in depth against duplicate webhooks)."""
+        seen: set[str] = set()
+        unique = []
+        for session, call_id in sorted(rows, key=lambda row: row[0].created_at or datetime.min.replace(tzinfo=timezone.utc)):
+            key = session.provider_session_id
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            unique.append((session, call_id))
+        unique.reverse()
+        return unique
 
     async def mint_livekit_token(
         self,
@@ -778,7 +808,11 @@ class CommunicationService:
             if call:
                 call.state = "ended"
                 call.completed_at = datetime.now(timezone.utc)
-                if session.transport == "livekit" and call.livekit_participant_identity:
+                if session.transport == "livekit" and call.livekit_participant_identity and await self._sip_leg_in_use_elsewhere(db, session):
+                    # A duplicate/stale session of the same phone call must never
+                    # hang up the SIP leg that another session has answered.
+                    provider_action = {"type": "livekit_sip_hangup_skipped_leg_in_use"}
+                elif session.transport == "livekit" and call.livekit_participant_identity:
                     try:
                         provider_action = await PerXVoicePSTNService().hangup(
                             room_name=session.livekit_room_name,

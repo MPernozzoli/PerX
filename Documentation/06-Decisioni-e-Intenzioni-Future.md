@@ -1088,5 +1088,37 @@ troppi: ridotti a 2+3, 2+1, 2+1 (6 persistenti, 11 al picco). `start-render.sh` 
 (15 s) prima di fallire. Da fare lato Supabase: alzare il pool size del pooler (Database → Connection pooling) o usare la
 connessione diretta per le migrazioni; con transaction mode (6543) la lease advisory tra istanze non funziona.
 
+## 2026-12-03 — Analisi dell'implementazione Regia/Chiari successiva al piano
+Contesto: l'utente ha chiesto di analizzare quanto realizzato da un altro agente (Grok) dopo il piano
+§10 di [[Regia-Agenti-e-Tenant-Chiari]]. Analisi su codice e test, senza modifiche al codice.
+Verificato: suite backend 90 test verdi (serve `aiosqlite` da `requirements-dev.txt` nel venv locale);
+il lato Swift non è stato compilato.
+Realizzato e coerente col piano: ponte agenti a delega temporanea (token `act=agent`, 15 minuti, una
+pratica, rifiutato dalle route umane, titolare ricontrollato a ogni richiesta); adattatore MCP locale
+stdio con due soli strumenti; lease con `FOR UPDATE SKIP LOCKED`, filtro per tipi/livelli/risorse
+dichiarati dal worker e rifiuto di esiti con lease scaduta; heartbeat ogni 30 s; `classifica_mail` L1 nel
+worker con output limitato a sei classi; import `--sync` con prova annullata, che non tocca le scelte
+manuali e inserisce solo pratiche nuove e stati sorgente più recenti.
+Ancora aperto: P0.1 per le route Regia (approvazione e cambio stato restano per qualunque utente
+autenticato: il worker Mac usa la sessione del perito); P0.2 (`set_state` e `_apply_review_state`
+invariati; la sync scrive il codice Chiari in `manual_state_code`); P0.3; P0.4 (repo ancora pubblico e
+con mail e numero reali in doc, test e nello script `provision_chiari_voice.py`, per ora non tracciato).
+Difetti nuovi: un output non valido del modello è segnato `rinviato` e riprovato ogni 5 minuti senza
+contare i tentativi, quindi non sale mai di livello; `classifica_mail` richiede una pratica e blocca
+la pratica con un lavoro aperto, ma una mail di incarico nuovo non ha ancora pratica; la lease
+prende un lock su tutti i lavori in attesa e il conteggio della risorsa `chrome` resta fuori dal lock.
+La migrazione prevista per P0.2 diventa la `047` (045/046 occupate da PerX Voice).
+
+## 2026-12-03 — Chiamata PSTN: notifiche doppie e chiamata che cade alla risposta
+Sintomo: più notifiche per la stessa chiamata e, rispondendo (Mac o Lite), la chiamata termina subito con «errore di
+chiamata» sul telefono chiamante. Ipotesi principale (da confermare coi log `perx_voice.livekit`): più sessioni
+`communication_sessions` per la stessa chiamata (webhook ritentato/concorrente), tutte sulla stessa stanza e sullo stesso
+partecipante SIP; chiudere/rifiutare la copia faceva l'hangup del partecipante condiviso. Correzioni: lock per chiamata
+(stanza o SIP call id; più advisory lock Postgres) in `LiveKitWebhookService.handle`, ricerca sessione anche per SIP call id,
+`list_incoming_calls` mostra una sola sessione per chiamata provider, e l'azione `end` non fa hangup se un'altra sessione
+della stessa stanza è già in connessione/attiva. Da verificare con una chiamata di prova: nei log deve comparire un solo
+`inbound_ringing_created` per chiamata. Se la chiamata cade ancora, cercare il motivo nel log LiveKit/SIP (sip.callStatus,
+`participant_left`, `room_finished`) subito dopo la risposta.
+
 ---
 Ultimo aggiornamento: 2026-12-03

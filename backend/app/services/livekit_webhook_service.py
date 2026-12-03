@@ -11,6 +11,7 @@ import logging
 import json
 import time
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -39,6 +40,10 @@ TERMINAL_SIP_STATUSES = {"hangup"}
 
 
 _push_tasks: set[asyncio.Task] = set()
+# One lock per call (room / SIP call id): webhooks of the same call are handled
+# strictly one after the other, so a retry or a near-simultaneous second event
+# can never create a second session (and a second ringing notification).
+_call_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
 class LiveKitWebhookError(RuntimeError):
@@ -156,8 +161,22 @@ class LiveKitWebhookService:
 
     async def handle(self, db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
         started = time.monotonic()
+        key = self._call_key(payload)
+        lock = None
+        if key:
+            lock = _call_locks.get(key)
+            if lock is None:
+                lock = _call_locks[key] = asyncio.Lock()
         try:
-            return await self._handle(db, payload, started)
+            if lock is None:
+                return await self._handle(db, payload, started)
+            async with lock:
+                if db.get_bind().dialect.name == "postgresql":
+                    # Same guarantee across instances; released at commit/rollback.
+                    await db.execute(
+                        text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"perx-voice-call:{key}"}
+                    )
+                return await self._handle(db, payload, started)
         finally:
             elapsed_ms = round((time.monotonic() - started) * 1000)
             level = logging.WARNING if elapsed_ms > 1500 else logging.INFO
@@ -167,6 +186,14 @@ class LiveKitWebhookService:
                 json.dumps({"event": "webhook_handled", "event_type": payload.get("event"),
                             "event_id": payload.get("id"), "elapsed_ms": elapsed_ms}),
             )
+
+    @staticmethod
+    def _call_key(payload: dict[str, Any]) -> str | None:
+        room = str((payload.get("room") or {}).get("name") or "")
+        if room:
+            return room
+        sip = sip_participant_from_payload(payload)
+        return (sip.sip_call_id_full or sip.sip_call_id) if sip else None
 
     async def _resolve_caller_best_effort(self, db: AsyncSession, tenant_id: str, phone: str | None):
         """Caller/claim lookup is enrichment: it must never delay or fail the ring.
@@ -403,8 +430,8 @@ class LiveKitWebhookService:
             select(CommunicationSession).where(
                 CommunicationSession.livekit_room_name == room_name,
                 CommunicationSession.external_provider == "didww",
-            )
-        )).scalar_one_or_none()
+            ).order_by(CommunicationSession.created_at).limit(1)
+        )).scalars().first()
 
     async def _find_session(
         self, db: AsyncSession, sip: SIPParticipant, payload: dict[str, Any]
@@ -413,7 +440,9 @@ class LiveKitWebhookService:
         # LiveKit participant identities are scoped to a room. Repeat callers
         # can reuse the same identity in a distinct inbound call.
         if room_name:
-            return await self._find_session_by_room(db, room_name)
+            found = await self._find_session_by_room(db, room_name)
+            if found is not None:
+                return found
         filters = []
         if sip.sip_call_id_full:
             filters.append(Call.livekit_sip_call_id_full == sip.sip_call_id_full)
