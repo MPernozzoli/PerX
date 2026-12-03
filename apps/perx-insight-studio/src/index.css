@@ -239,3 +239,21 @@
 .home-ai-card { border: 1px solid #d8e1e2; border-radius: 18px; background: #f0f5f4; padding: 1.3rem; box-shadow: 0 25px 55px -40px #456d68; }.home-ai-card-top { display: flex; justify-content: space-between; align-items: center; color: #378574; }.home-ai-card-top span { display: flex; align-items: center; gap: .5rem; font-size: .7rem; font-weight: 800; letter-spacing: .12em; }.home-ai-card-body { margin-top: 3.5rem; padding: 1.5rem; border: 1px solid #dbe7e2; border-radius: 12px; background: white; }.home-ai-card-body p { color: #16826d; font-size: .65rem; font-weight: 700; letter-spacing: .13em; }.home-ai-card-body h3 { margin-top: .8rem; font-size: 1.5rem; font-weight: 700; line-height: 1.18; letter-spacing: -.035em; }.home-ai-card-body > span { display: block; margin-top: .8rem; color: #6a7c7a; font-size: .85rem; line-height: 1.6; }.home-ai-card-line { display: flex; gap: .4rem; margin-top: 1rem; }.home-ai-card-line i { height: 3px; flex: 1; background: #afd9cb; border-radius: 4px; }.home-ai-card-line i:last-child { background: #d8e8e2; }
 .home-journey { background: #102b38; color: white; }.home-journey-inner { max-width: 1280px; margin: auto; padding: 5rem 2.5rem; display: grid; grid-template-columns: 1fr .8fr; gap: 4rem; align-items: end; }.home-journey-inner > div:first-child > p { color: #a8f1dc; font-size: .7rem; font-weight: 700; letter-spacing: .16em; }.home-journey h2 { margin-top: 1rem; max-width: 15ch; font-size: clamp(2.2rem,4vw,4rem); line-height: 1.05; font-weight: 700; letter-spacing: -.05em; }.home-journey-inner > div:last-child > p { color: #c1d1d1; font-size: 1rem; line-height: 1.7; }.home-journey a { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; margin-top: 1.5rem; color: #ffce8b; font-size: .9rem; font-weight: 700; }.home-journey a:hover { color: white; }.home-journey small { display: block; margin-top: 1rem; color: #96aaa9; font-size: .75rem; line-height: 1.5; }
 @media (max-width: 767px) { .home-connection-inner { padding: 1.4rem 1.5rem; }.home-features { grid-template-columns: 1fr; margin-top: 2.5rem; }.home-features article,.home-features article:first-child,.home-features article:last-child { padding: 1.5rem 0; border-right: 0; border-bottom: 1px solid #cbd9d5; }.home-features article:last-child { border-bottom: 0; }.home-features h3 { margin-top: 1rem; }.home-journey-inner { grid-template-columns: 1fr; gap: 2rem; padding: 4rem 1.5rem; } }
+
+/* Settlement amounts share the claimed amount as their scale. */
+.settlement-chart { margin-top: 1rem; padding: 1rem; background: #fff; border: 1px solid #e0e5e9; border-radius: 8px; container-type: inline-size; }
+.settlement-chart h4 { margin: 0 0 .85rem; font-size: .9rem; font-weight: 700; }
+.settlement-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(70px, 1.7fr) auto; align-items: center; gap: .75rem; padding: .48rem 0; font-size: .73rem; }
+.settlement-row small { display: block; color: #78838b; font-size: .66rem; line-height: 1.35; }
+.settlement-row strong { text-align: right; white-space: nowrap; }
+.settlement-track { height: 12px; position: relative; overflow: hidden; border-radius: 4px; background: #eef0f2; }
+.settlement-track span { position: absolute; inset-block: 0; left: 0; border-radius: inherit; }
+.settlement-row--requested .settlement-track span { width: 100%; background: #83b9df; }
+.settlement-row--difference .settlement-track span { left: 86.813%; width: 13.187%; background: #f48986; }
+.settlement-row--assessed .settlement-track span { width: 86.813%; background: #2988d2; }
+.settlement-row--excess .settlement-track span { left: 81.319%; width: 5.494%; background: #f48986; }
+.settlement-row--difference strong, .settlement-row--excess strong { color: #d83a34; }
+.settlement-row--payable { border-top: 1px solid #e3e7e9; margin-top: .35rem; padding-top: .8rem; }
+.settlement-row--payable .settlement-track span { width: 81.319%; background: #31bf53; }
+.settlement-row--payable strong { color: #219a40; }
+@container (max-width: 430px) { .settlement-row { grid-template-columns: 1fr auto; gap: .3rem .6rem; } .settlement-track { grid-row: 2; grid-column: 1 / -1; } .settlement-row strong { grid-column: 2; grid-row: 1; } }

@@ -63,6 +63,7 @@ lingua del browser per gli accessi privi di prefisso.
   scomposizione della stima e controlli dell'agente, invio atto prima della mail dell'agenzia,
   task con analisi, chiamata e ricezione dell'atto firmato. Le automazioni e i controlli in demo
   sono scenari illustrativi e non dimostrano l'effettiva disponibilità delle funzioni operative.
+- Il prospetto di liquidazione nella scheda Elaborato Calcoli mostra barre proporzionali per richiesto, differenza esclusa, accertato, franchigia e liquidabile, in IT/EN.
 - L'introduzione del percorso passa direttamente dal titolo e dalla premessa alla demo, senza un
   riepilogo separato di riferimento, assicurato, polizza e comune.
 - Dal 2026-12-03 pagine legali `/{it,en}/privacy` e `/{it,en}/cookie-policy`, linkate da footer e
