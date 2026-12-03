@@ -112,6 +112,28 @@ Voce e video interni riusano sessioni e trasporto LiveKit. La nuova telefonia DI
 requisito comune di squillo e risposta multidispositivo sono **pianificati, non avviati**.
 Specifiche, abbinamento ai sinistri, diario, collaudo e TODO in [[Chiamate-PerX]].
 
+### Registro chiamate sincronizzato e rimozione dei mock (2026-12-03)
+
+Il registro del Telefono (Mac e iPad: `Shared/Communication/TelefonoCommunicationView.swift`) non ha più
+dati locali o di esempio: legge solo `CallLogStore` (`SharedPush/CallLogSync.swift`), che fa delta sync su
+`GET /communications/call-log` ed è identico su tutti i client dell'utente. Una chiamata persa, fatta o
+gestita da un altro client (es. risposta dal telefono Lite) compare/si aggiorna sul Mac al ritorno online.
+- Filtri Recenti/Perse/In uscita/Ricevute, badge «perse non viste», esiti (Persa, Rifiutata, Non riuscita,
+  «Risposta da un altro dispositivo»), durata, controparte, pratica collegata; stati di caricamento, vuoto,
+  errore e offline-con-cache; «Carica chiamate precedenti» (paginazione `before`).
+- Suggerimenti e ricerca da `GET /communications/contacts` (`ContactSuggestionsClient`, debounce 250 ms):
+  sezioni Recenti / Colleghi / Rubrica / Pratiche assegnate, già filtrate per tenant+utente. Si richiama con
+  il `destination_type_hint` corretto (interno, utente interno, numero esterno); `CommunicationDestinationResolver`
+  risolve gli interni solo dalla directory reale (seed `seedUsers/Teams/Queues` eliminati).
+- Mac: `PerX/Services/Communication/MacCallLogCoordinator.swift` adatta `CallLogHTTP` al token cloud, configura
+  gli store al login/cambio account (chiave tenant+email) e li azzera al logout; chiede una sync su avvio,
+  `NSApplication.didBecomeActive`, rete ripristinata (`NWPathMonitor`) ed eventi SSE `incoming_call`,
+  `call_ended`, `call_log_changed` (client SSE `CallRealtimeStream` su `/api/v1/realtime/stream`, con backoff).
+- Chiamata in arrivo (`IncomingCallWindowManager`): Rispondi/Rifiuta reali; se un altro client risponde la
+  sessione sparisce da `/incoming` e la finestra (e la notifica di sistema) si chiudono; se la risposta
+  fallisce perché già gestita mostra «Chiamata gestita da un altro dispositivo».
+- Test: `PerXTests/CallLogPresentationTests.swift` (filtri, esiti, durata, destinazioni, resolver).
+
 ## Notifiche push
 
 `push_notifier.py`, `apns_service.py`, `web_push_service.py`, modello `device_token.py`,

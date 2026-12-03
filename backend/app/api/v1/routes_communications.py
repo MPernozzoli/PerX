@@ -42,6 +42,12 @@ from app.services.communication_extension_service import (
     CommunicationExtensionService,
     ExtensionUnavailableError,
 )
+from app.services.call_log_service import (
+    CallLogResponse,
+    CallLogService,
+    ContactSuggestionService,
+    ContactSuggestionsResponse,
+)
 from app.services.communication_service import CommunicationService
 from app.services.livekit_token_service import LiveKitNotConfiguredError
 from app.services.livekit_webhook_service import LiveKitWebhookError, LiveKitWebhookService
@@ -117,6 +123,35 @@ async def list_call_sessions(
             ended_at=session.ended_at,
         ))
     return CallHistoryListResponse(items=items, total=len(items))
+
+
+@router.get("/call-log", response_model=CallLogResponse)
+async def call_log(
+    updated_since: Optional[datetime] = Query(None, description="Delta sync: only rows changed after this instant"),
+    before: Optional[datetime] = Query(None, description="Pagination: only rows created before this instant"),
+    limit: int = Query(100, ge=1, le=200),
+    db: AsyncSession = Depends(get_realtime_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The authenticated user's call log, identical for all of their clients.
+
+    Clients keep `server_time` and pass it back as `updated_since`: calls received or
+    placed (or handled by another client) while offline arrive on the next sync.
+    """
+    return await CallLogService.list_entries(
+        db, current_user, updated_since=updated_since, before=before, limit=limit
+    )
+
+
+@router.get("/contacts", response_model=ContactSuggestionsResponse)
+async def contact_suggestions(
+    q: str = Query("", max_length=80),
+    limit: int = Query(40, ge=1, le=120),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Tenant- and user-aware dial suggestions: own recents, colleagues, rubrica, assigned claims."""
+    return await ContactSuggestionService.suggest(db, current_user, q, limit)
 
 
 @router.post("/resolve", response_model=CommunicationResolutionResponse)

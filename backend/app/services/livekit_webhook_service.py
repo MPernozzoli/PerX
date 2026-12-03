@@ -176,7 +176,9 @@ class LiveKitWebhookService:
                     await db.execute(
                         text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"perx-voice-call:{key}"}
                     )
-                return await self._handle(db, payload, started)
+                result = await self._handle(db, payload, started)
+            await self._signal_call_log(db, result)
+            return result
         finally:
             elapsed_ms = round((time.monotonic() - started) * 1000)
             level = logging.WARNING if elapsed_ms > 1500 else logging.INFO
@@ -186,6 +188,18 @@ class LiveKitWebhookService:
                 json.dumps({"event": "webhook_handled", "event_type": payload.get("event"),
                             "event_id": payload.get("id"), "elapsed_ms": elapsed_ms}),
             )
+
+    @staticmethod
+    async def _signal_call_log(db: AsyncSession, result: dict[str, Any]) -> None:
+        """Every client of the involved users re-syncs its call log (best effort)."""
+        session_id = result.get("session_id") if isinstance(result, dict) else None
+        if not session_id:
+            return
+        try:
+            from app.services.call_log_service import CallLogService
+            await CallLogService.notify_changed(db, session_id)
+        except Exception:  # never let a signal fail the webhook
+            logger.warning("call_log_changed signal skipped", exc_info=True)
 
     @staticmethod
     def _call_key(payload: dict[str, Any]) -> str | None:
@@ -275,7 +289,8 @@ class LiveKitWebhookService:
                 await self._finish_session(db, session, "ended")
                 event.tenant_id = session.tenant_id
             await db.commit()
-            return {"status": "ended" if session else "ignored", "event_id": event_id}
+            return {"status": "ended" if session else "ignored", "event_id": event_id,
+                    **({"session_id": session.id} if session else {})}
 
         if sip is None:
             await db.commit()
@@ -287,7 +302,8 @@ class LiveKitWebhookService:
                 await self._finish_session(db, session, f"sip_{event_type}")
                 event.tenant_id = session.tenant_id
             await db.commit()
-            return {"status": "ended" if session else "ignored", "event_id": event_id}
+            return {"status": "ended" if session else "ignored", "event_id": event_id,
+                    **({"session_id": session.id} if session else {})}
 
         # An outbound call has already been persisted before CreateSIPParticipant.
         existing_session = await self._find_session(db, sip, payload)

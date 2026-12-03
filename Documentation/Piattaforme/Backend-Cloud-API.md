@@ -52,6 +52,15 @@ radice e correzioni (dettaglio e criticità residue → [[06-Decisioni-e-Intenzi
 - Test: `tests/test_db_isolation_concurrency.py` (pool reali, sync Gmail simultanee + chiamate
   inbound/outbound/interne, con controllo negativo sul pool condiviso).
 
+## Call log sincronizzato e suggerimenti contatti (2026-12-03)
+
+Il server è la fonte di verità dello storico chiamate: ogni client dell'utente (Mac, Lite, iPad) legge lo stesso log, quindi una chiamata ricevuta/effettuata/gestita da un altro dispositivo (anche mentre il client era offline) compare dopo il prossimo delta sync.
+
+- `GET /api/v1/communications/call-log?limit&updated_since&before` → `{items, server_time, has_more}`. Delta: il client ripassa `server_time` come `updated_since` (con 5 s di sovrapposizione). Una riga per chiamata (`CommunicationSession`), scoping tenant + utente (servizio `call_log_service.py`). `outcome`: `ringing|active|answered|missed|handled_elsewhere|rejected|failed|ended`; `answered_by_me`, `answered_by_user_id/device_id`, dati pratica collegata.
+- `GET /api/v1/communications/contacts?q&limit` → suggerimenti per sezione `recent|team|rubrica|claim`, filtrati per tenant e utente.
+- SSE: nuovo evento `call_log_changed` (emesso a ogni cambio di stato di una sessione, via `CallLogService.notify_changed`) oltre a `incoming_call` e `call_ended`; i client rispondono con un delta sync.
+- Client: `SharedPush/CallLogSync.swift` (`CallLogStore`, `ContactSuggestionsClient`, protocollo `CallLogHTTP`), cache su disco per tenant+utente, polling di sicurezza 60 s, trigger su avvio/foreground/riconnessione/SSE. Test: `backend/tests/test_call_log_sync.py`.
+
 ## Test e CI
 
 `backend/requirements-dev.txt` estende le dipendenze runtime con pytest, pytest-asyncio,

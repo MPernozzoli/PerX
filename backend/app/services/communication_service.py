@@ -222,6 +222,8 @@ class CommunicationService:
                 except Exception as e:
                     logger.warning("SSE incoming_call dispatch failed for session %s: %s", session.id, e)
 
+        from app.services.call_log_service import CallLogService
+        await CallLogService.notify_changed(db, session.id)
         return CommunicationStartResponse(
             session_id=session.id,
             call_id=call.id,
@@ -364,6 +366,8 @@ class CommunicationService:
         )
         livekit_token = self.mint_livekit_token_for_session_row(session, current_user, call.id)
         await db.commit()
+        from app.services.call_log_service import CallLogService
+        await CallLogService.notify_changed(db, session.id)
         return CommunicationStartResponse(
             session_id=session.id,
             call_id=call.id,
@@ -879,6 +883,8 @@ class CommunicationService:
             except Exception as e:
                 logger.warning("SSE call_ended dispatch failed for session %s: %s", _ended_session_id, e)
 
+        from app.services.call_log_service import CallLogService
+        await CallLogService.notify_changed(db, session.id)
         return CommunicationSessionActionResponse(
             session_id=session.id,
             call_id=call.id if call else None,
