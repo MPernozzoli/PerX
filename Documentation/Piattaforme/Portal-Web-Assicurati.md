@@ -1,6 +1,6 @@
 ---
 tags: [perx, piattaforma, web, portale, assicurati]
-updated: 2026-09-05
+updated: 2026-12-03
 ---
 
 > [!note] Contratto API frontend↔backend riconciliato (2026-09-05)
@@ -55,6 +55,10 @@ Vercel principale — vedi [[04-Infrastruttura-e-Deploy]]).
    compatibili con l'area (filtrando disponibilità/sopralluoghi/appuntamenti pendenti). Eventi
    timeline dedicati: `inspection_scheduling_requested`, `inspection_location_confirmed`,
    `inspection_preferences_confirmed`. Resta pending fino a conferma del motore appuntamenti.
+   **Da correggere:** l'attuale `inspection-availability-grid.tsx` mostra all'assicurato il numero
+   di «CAT compatibili» per fascia; l'utente vuole mostrare solo le fasce orarie. La demo marketing
+   ora nasconde il conteggio tramite `showCatCount={false}`, ma il portale operativo mantiene il
+   comportamento precedente e richiede una modifica dedicata.
 4. **Interazioni**: upload intent documenti, documentale guidata, IBAN, chat (instradata verso
    thread interno dedicato, non condivide le tabelle chat interne), firma atto con challenge di
    conferma.
@@ -85,4 +89,4 @@ canalizzazione risposte staff→assicurato in chat e antifrode di base sono coll
 scope solo l'OTP via SMS (nessun provider integrato).
 
 ---
-Ultimo aggiornamento: 2026-09-05
+Ultimo aggiornamento: 2026-12-03
