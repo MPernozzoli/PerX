@@ -17,6 +17,30 @@ class Settings(BaseSettings):
     
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/perx_cloud"
+    # Three isolated pools (API / real-time voice / background workers) so a
+    # slow Gmail import can never starve an inbound call. Sum of the pools must
+    # stay below the Postgres max_connections of the plan.
+    DB_API_POOL_SIZE: int = 5
+    DB_API_MAX_OVERFLOW: int = 5
+    DB_API_POOL_TIMEOUT: float = 10.0
+    DB_REALTIME_POOL_SIZE: int = 3
+    DB_REALTIME_MAX_OVERFLOW: int = 2
+    DB_REALTIME_POOL_TIMEOUT: float = 5.0
+    DB_BACKGROUND_POOL_SIZE: int = 3
+    DB_BACKGROUND_MAX_OVERFLOW: int = 2
+    DB_BACKGROUND_POOL_TIMEOUT: float = 60.0
+    DB_POOL_RECYCLE_SECONDS: int = 1800
+    # Server-side guards (ms). 0 disables. Applied per connection via
+    # server_settings; the background pool uses the relaxed values.
+    DB_API_STATEMENT_TIMEOUT_MS: int = 15000
+    DB_REALTIME_STATEMENT_TIMEOUT_MS: int = 3000
+    DB_BACKGROUND_STATEMENT_TIMEOUT_MS: int = 60000
+    DB_SERVER_SETTINGS_ENABLED: bool = True  # auto-skipped behind PgBouncer/Supavisor
+    DB_LOCK_TIMEOUT_MS: int = 5000
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 30000
+    # Budget for non-essential enrichment on the ring path (caller lookup).
+    VOICE_CALLER_LOOKUP_TIMEOUT_MS: int = 800
+    GMAIL_SYNC_MAX_CONCURRENT: int = 1
 
     # Supabase
     SUPABASE_URL: Optional[str] = None
@@ -60,6 +84,10 @@ class Settings(BaseSettings):
     LIVEKIT_API_KEY: Optional[str] = None
     LIVEKIT_API_SECRET: Optional[str] = None
     LIVEKIT_TOKEN_TTL_SECONDS: int = 3600
+    # PSTN is brokered by LiveKit SIP. DIDWW credentials stay in the LiveKit
+    # trunks and are never configured on a PerX client or in this service.
+    PSTN_DEFAULT_REGION: str = "IT"
+    PSTN_ALLOW_INTERNATIONAL: bool = False
 
     # Platform bridge: server-to-server key for external admin panels (PynkStudio)
     # to call /api/v1/admin/* without a human JWT session. See routes_admin.py /

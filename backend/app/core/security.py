@@ -184,6 +184,10 @@ async def get_current_user(
 
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        # Le credenziali delegate non devono mai ereditare i privilegi di una
+        # sessione umana, nemmeno se usate su una route precedente alla Regia.
+        if payload.get("act") == "agent":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Agent token not valid for user routes")
         user_id = payload.get("sub")
     except JWTError:
         user_id = None

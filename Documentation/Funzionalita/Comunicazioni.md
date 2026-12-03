@@ -1,6 +1,6 @@
 ---
 tags: [perx, funzionalita, comunicazioni]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Comunicazioni
@@ -37,6 +37,14 @@ sinistro.
 
 ## Email in ingresso/uscita
 
+Su macOS, il cambio casella visualizza le intestazioni già in memoria. Le righe mostrano
+l'anteprima se il contenuto è in cache e il dettaglio richiede il corpo quando si apre il messaggio.
+Le richieste di dettaglio concorrenti per la stessa email condividono il download e il cambio
+account invalida quelle ancora in corso. Ricerca e filtro non lette lavorano in background sui
+dati della casella selezionata e scartano gli aggiornamenti superati. Il dettaglio di un thread
+crea le righe man mano che entrano nell'area di scorrimento. Il filtro dei thread di Principale
+lavora sul contesto Core Data della vista e consulta le email tramite l'indice per ID.
+
 Provider **Resend**: invio via `RESEND_API_KEY`/`RESEND_DEFAULT_FROM_EMAIL`, scheduling opzionale
 (`RESEND_SCHEDULED_EMAILS_ENABLED`). Pipeline di inbound documentata separatamente in
 `backend/docs/resend_supabase_inbound_pipeline.md` (non ancora incorporata in questo vault — da
@@ -53,6 +61,13 @@ L’abbinamento alla pratica
 dell’assicurato. L’invio dall’app usa Gmail se la casella è collegata, con la firma della casella,
 altrimenti Resend. Il rinnovo del token sta sul server (`GOOGLE_OAUTH_CLIENT_ID` /
 `GOOGLE_OAUTH_CLIENT_SECRET`). Il Mac interroga il backend ogni 60 secondi.
+Dal 2026-12-02 il recupero dei legami riprova anche le mail già esaminate senza corrispondenza,
+scorrendo tutte le pagine; non modifica le associazioni esistenti. Lista e dettaglio Hub leggono
+anche i collegamenti relazionali già presenti se manca `sinistroRef`, e l'associazione manuale
+aggiorna entrambi. Le mail senza un riferimento riconoscibile rimangono da associare a mano.
+Il recupero una tantum `scripts/relink_chiari_emails.py` è in prova annullata per default;
+con `--apply` è stato eseguito il 2026-12-02: 28 nuovi abbinamenti, 1.043 mail Gmail collegate
+su 1.283 e 240 senza corrispondenza. Il polling corretto richiede ancora il deploy del backend.
 Il watch viene registrato prima del backfill. Il download di ogni allegato (push Pub/Sub e polling
 usano lo stesso import) viene ritentato tre volte, con attese di 0,4 e 0,8 secondi. Se dopo i retry
 Gmail o Storage non consegnano il file, oppure l’allegato supera i 15 MB o lo storage non è
@@ -63,9 +78,10 @@ L’app Mac li mostra in lista e nel dettaglio, con il link per aprire il messag
 Le sync successive riprendono le mail senza `attachmentsChecked`, a gruppi di 20, con lo stesso
 download. Dopo tre passaggi falliti il recupero si ferma e l’avviso resta.
 Il webhook Pub/Sub salva inoltre l’evento padre prima di accodare il relativo job, rispettando la
-chiave esterna anche senza una relazione ORM esplicita tra i due modelli. I retry concorrenti
-della stessa casella vengono serializzati con un lock sul record `Mailbox`; l’idempotenza viene
-ricontrollata dopo il lock, evitando import simultanei della stessa email.
+chiave esterna anche senza una relazione ORM esplicita tra i due modelli. Dal 2026-12-03 niente più lock sul record `Mailbox`: la push risponde subito e la sync gira in
+background; push duplicate/concorrenti della stessa casella si fondono (single-flight in
+memoria) e, tra più istanze Render, una lease advisory Postgres (`mailbox_lease`) impedisce sync
+parallele della stessa casella. L'idempotenza resta su `provider_event_id` e `Email.message_id`.
 Una push autenticata viene sempre confermata a Pub/Sub: se Gmail o il database falliscono in modo
 transitorio, il server registra `deferred` e lascia il recupero al polling ordinario, evitando una
 tempesta di retry. Un singolo messaggio Gmail non leggibile viene saltato senza perdere il resto
@@ -87,10 +103,19 @@ Mail, WhatsApp e Telegram vengono classificati automaticamente e generano il tas
 Questo triage è responsabilità dell'agente AI applicativo **Elettra** — vedi
 [[AI-Locale-e-Cloud]].
 
+## Chiamate interne e telefonia
+
+> 2026-12-03: il percorso di squillo usa un pool DB dedicato e non dipende più dalla sync Gmail né dalla
+> risoluzione del chiamante (best-effort, 800 ms) → [[Backend-Cloud-API]].
+
+Voce e video interni riusano sessioni e trasporto LiveKit. La nuova telefonia DIDWW/SIP e il
+requisito comune di squillo e risposta multidispositivo sono **pianificati, non avviati**.
+Specifiche, abbinamento ai sinistri, diario, collaudo e TODO in [[Chiamate-PerX]].
+
 ## Notifiche push
 
 `push_notifier.py`, `apns_service.py`, `web_push_service.py`, modello `device_token.py`,
 route `routes_devices.py` — notifiche push verso app native (APNs) e web.
 
 ---
-Ultimo aggiornamento: 2026-11-27 (retry allegati Gmail e avviso se restano su Gmail)
+Ultimo aggiornamento: 2026-12-02

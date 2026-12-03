@@ -15,11 +15,16 @@ from typing import Any
 
 import httpx
 from jose import jwt
-from sqlalchemy import func, select
+from contextvars import ContextVar
+
+from contextlib import asynccontextmanager
+
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import BackgroundSessionLocal, background_engine
 from app.domain.claim_mail_match import (
     ClaimMailKey,
     MailClaimMatch,
@@ -29,10 +34,58 @@ from app.domain.claim_mail_match import (
 from app.models.attachment import Attachment
 from app.models.claim import Claim
 from app.models.email import Email, EmailClaimLink, EmailProcessingJob, InboundEmailEvent, Mailbox
+from app.services.mailbox_sync_coordinator import MailboxSyncCoordinator
 from app.services.google_workspace_auth import open_google_tokens, seal_google_tokens
 from app.services.supabase_storage_service import SupabaseStorageService
 
 logger = logging.getLogger(__name__)
+
+# Session of the sync currently running in this task. Every outbound HTTP call
+# first returns its DB connection to the pool (see _release_connection), so a slow
+# Gmail/Storage response never keeps a connection "idle in transaction".
+_io_session: ContextVar[AsyncSession | None] = ContextVar("gmail_io_session", default=None)
+
+sync_coordinator = MailboxSyncCoordinator(max_concurrent=settings.GMAIL_SYNC_MAX_CONCURRENT)
+_background_tasks: set[asyncio.Task] = set()
+
+
+@asynccontextmanager
+async def mailbox_lease(mailbox_id: str):
+    """Cross-instance lease on a mailbox (Postgres session-level advisory lock).
+
+    Held on a dedicated idle connection (never "idle in transaction", so the server
+    guards do not kill it) and released explicitly; if the instance dies, Postgres
+    drops the lock with the connection. Yields False when another instance syncs
+    this mailbox. Non-Postgres engines (tests) always grant the lease.
+    """
+    if background_engine.dialect.name != "postgresql":
+        yield True
+        return
+    async with background_engine.connect() as conn:
+        key = f"perx-gmail-sync:{mailbox_id}"
+        got = bool(
+            (await conn.execute(text("select pg_try_advisory_lock(hashtextextended(:k, 0))"), {"k": key})).scalar()
+        )
+        await conn.commit()  # lock is session-level and survives the commit
+        try:
+            yield got
+        finally:
+            if got:
+                try:
+                    await asyncio.shield(
+                        conn.execute(text("select pg_advisory_unlock(hashtextextended(:k, 0))"), {"k": key})
+                    )
+                    await conn.commit()
+                except Exception:
+                    # Dropping the connection also drops the lock.
+                    logger.exception("Lease Gmail non rilasciata per %s", mailbox_id)
+                    await conn.invalidate()
+
+
+async def _release_connection() -> None:
+    db = _io_session.get()
+    if db is not None and db.in_transaction():
+        await db.commit()
 
 
 class GmailHistoryExpired(RuntimeError):
@@ -201,39 +254,73 @@ def parse_gmail_message(message: dict) -> dict[str, Any]:
 
 class GmailSyncService:
     @staticmethod
+    async def _sync_one(mailbox_id: str) -> int:
+        """One full sync of a mailbox on its own background-pool session."""
+        async with mailbox_lease(mailbox_id) as leased:
+            if not leased:
+                logger.info("Sync Gmail già in corso su un'altra istanza: mailbox=%s", mailbox_id)
+                return 0
+            return await GmailSyncService._sync_one_leased(mailbox_id)
+
+    @staticmethod
+    async def _sync_one_leased(mailbox_id: str) -> int:
+        async with BackgroundSessionLocal() as db:
+            token = _io_session.set(db)
+            try:
+                mailbox = await db.get(Mailbox, mailbox_id)
+                if mailbox is None or mailbox.active != "true":
+                    return 0
+                imported = await GmailSyncService.sync_mailbox(db, mailbox)
+                await db.commit()
+                return imported
+            except BaseException:
+                await asyncio.shield(db.rollback())
+                raise
+            finally:
+                _io_session.reset(token)
+
+    @staticmethod
     async def sync_mailbox_for(tenant_id: str, email: str) -> dict[str, int]:
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(
-            select(Mailbox).where(
-                Mailbox.tenant_id == tenant_id,
-                Mailbox.provider == "gmail",
-                Mailbox.email_address == email.lower(),
-                Mailbox.active == "true",
-            )
-            )
-            mailbox = result.scalar_one_or_none()
-            if mailbox is None:
-                return {"imported": 0}
-            imported = await GmailSyncService.sync_mailbox(db, mailbox)
-            await db.commit()
-            return {"imported": imported}
+        async with BackgroundSessionLocal() as db:
+            mailbox_id = (
+                await db.execute(
+                    select(Mailbox.id).where(
+                        Mailbox.tenant_id == tenant_id,
+                        Mailbox.provider == "gmail",
+                        func.lower(Mailbox.email_address) == email.lower(),
+                        Mailbox.active == "true",
+                    )
+                )
+            ).scalar_one_or_none()
+        if mailbox_id is None:
+            return {"imported": 0}
+        outcome = await sync_coordinator.run(mailbox_id, lambda: GmailSyncService._sync_one(mailbox_id))
+        return {"imported": outcome.imported}
 
     @staticmethod
     async def sync_all() -> int:
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(
-                select(Mailbox).where(Mailbox.provider == "gmail", Mailbox.active == "true")
+        async with BackgroundSessionLocal() as db:
+            ids = list(
+                (
+                    await db.execute(
+                        select(Mailbox.id, Mailbox.email_address).where(
+                            Mailbox.provider == "gmail", Mailbox.active == "true"
+                        )
+                    )
+                ).all()
             )
-            mailboxes = list(result.scalars().all())
-            total = 0
-            for mailbox in mailboxes:
-                try:
-                    total += await GmailSyncService.sync_mailbox(db, mailbox)
-                    await db.commit()
-                except Exception:
-                    await db.rollback()
-                    logger.exception("Sincronizzazione Gmail fallita per %s", mailbox.email_address)
-            return total
+        total = 0
+        for mailbox_id, address in ids:
+            try:
+                outcome = await sync_coordinator.run(
+                    mailbox_id, lambda mid=mailbox_id: GmailSyncService._sync_one(mid)
+                )
+                total += outcome.imported
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Sincronizzazione Gmail fallita per %s", address)
+        return total
 
     @staticmethod
     async def sync_mailbox(db: AsyncSession, mailbox: Mailbox) -> int:
@@ -337,21 +424,26 @@ class GmailSyncService:
 
     @staticmethod
     async def accept_push(db: AsyncSession, note: dict[str, str]) -> str:
+        """Record a Pub/Sub notification and return immediately.
+
+        Only a short transaction runs here (no row lock, no Gmail I/O): the event is
+        stored idempotently, then the import is scheduled on the background pool.
+        Duplicate or concurrent notifications for a mailbox are coalesced by
+        ``sync_coordinator``.
+        """
         message_id = note["message_id"] or f"gmail-history:{note['email']}:{note['history_id']}"
         result = await db.execute(
             select(Mailbox).where(
                 Mailbox.provider == "gmail",
                 func.lower(Mailbox.email_address) == note["email"],
                 Mailbox.active == "true",
-            ).with_for_update()
+            )
         )
         mailboxes = list(result.scalars().all())
         if not mailboxes:
             return "ignored"
         mailbox = mailboxes[0]
-        # Pub/Sub can deliver the same notification concurrently while a prior
-        # attempt is still running. Locking the mailbox serializes its Gmail
-        # history import; re-check idempotency only after acquiring that lock.
+        mailbox_ids = [item.id for item in mailboxes]
         existing = await db.execute(
             select(InboundEmailEvent).where(InboundEmailEvent.provider_event_id == message_id)
         )
@@ -375,37 +467,97 @@ class GmailSyncService:
             db.add(event)
             # No ORM relationship links these rows, so SQLAlchemy cannot infer
             # that the parent must be inserted before the job's foreign key.
-            await db.flush()
-            db.add(
-                EmailProcessingJob(
-                    id=str(uuid.uuid4()),
-                    tenant_id=mailbox.tenant_id,
-                    inbound_event_id=event.id,
-                    status="pending",
-                    input_json={"emailAddress": note["email"], "historyId": note["history_id"]},
+            try:
+                await db.flush()
+                db.add(
+                    EmailProcessingJob(
+                        id=str(uuid.uuid4()),
+                        tenant_id=mailbox.tenant_id,
+                        inbound_event_id=event.id,
+                        status="pending",
+                        input_json={"emailAddress": note["email"], "historyId": note["history_id"]},
+                    )
                 )
-            )
-            await db.flush()
-        imported = 0
-        for item in mailboxes:
-            imported += await GmailSyncService.sync_mailbox(db, item)
-        event.status = "processed"
-        job_row = await db.execute(
-            select(EmailProcessingJob).where(EmailProcessingJob.inbound_event_id == event.id)
+                await db.flush()
+            except IntegrityError:
+                # The same notification was inserted concurrently: the other
+                # request owns it, this one is a duplicate.
+                await db.rollback()
+                return "duplicate"
+        event_id = event.id
+        tenant_id = mailbox.tenant_id
+        await db.commit()  # releases the connection before any Gmail I/O
+        GmailSyncService.schedule_push_sync(mailbox_ids, event_id, tenant_id)
+        return "accepted"
+
+    @staticmethod
+    def schedule_push_sync(mailbox_ids: list[str], event_id: str, tenant_id: str) -> asyncio.Task:
+        task = asyncio.create_task(
+            GmailSyncService._run_push_sync(mailbox_ids, event_id, tenant_id), name=f"gmail-push-{event_id}"
         )
-        job = job_row.scalar_one_or_none()
-        if job is not None:
-            job.status = "completed"
-            job.completed_at = datetime.now(timezone.utc)
-            job.result_json = {"imported": imported}
-        await db.commit()
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+        return task
+
+    @staticmethod
+    async def _run_push_sync(mailbox_ids: list[str], event_id: str, tenant_id: str) -> None:
+        imported = 0
+        completed: set[str] = set()
+        failed = False
+        for mailbox_id in mailbox_ids:
+            try:
+                outcome = await sync_coordinator.run(
+                    mailbox_id, lambda mid=mailbox_id: GmailSyncService._sync_one(mid), tag=event_id
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                failed = True
+                logger.exception("Sync Gmail da push fallito: mailbox=%s event=%s", mailbox_id, event_id)
+                continue
+            imported += outcome.imported
+            # A coalesced request is served by the running leader's extra pass.
+            completed |= set(outcome.tags) | {event_id}
+        if failed:
+            # Leave the event "queued": the periodic poll is the recovery path.
+            return
+        try:
+            async with BackgroundSessionLocal() as db:
+                for done_id in completed:
+                    event = await db.get(InboundEmailEvent, done_id)
+                    if event is None:
+                        continue
+                    event.status = "processed"
+                    job = (
+                        await db.execute(
+                            select(EmailProcessingJob).where(EmailProcessingJob.inbound_event_id == done_id)
+                        )
+                    ).scalar_one_or_none()
+                    if job is not None:
+                        job.status = "completed"
+                        job.completed_at = datetime.now(timezone.utc)
+                        job.result_json = {"imported": imported}
+                await db.commit()
+        except Exception:
+            logger.exception("Esito push Gmail non registrato: event=%s", event_id)
         try:
             from app.api.v1.routes_realtime import sse_manager
 
-            await sse_manager.broadcast(mailbox.tenant_id, "mail_updated", {"imported": imported})
+            await sse_manager.broadcast(tenant_id, "mail_updated", {"imported": imported})
         except Exception:
             logger.exception("Segnale posta non inviato")
-        return "ok"
+
+    @staticmethod
+    async def drain_background(timeout: float = 10.0) -> None:
+        """Wait for in-flight push syncs at shutdown, then cancel what is left."""
+        pending = list(_background_tasks)
+        if not pending:
+            return
+        _, still = await asyncio.wait(pending, timeout=timeout)
+        for task in still:
+            task.cancel()
+        if still:
+            await asyncio.gather(*still, return_exceptions=True)
 
 
 async def _access_token(db: AsyncSession, mailbox: Mailbox) -> str:
@@ -421,6 +573,7 @@ async def _access_token(db: AsyncSession, mailbox: Mailbox) -> str:
         if access:
             return access
         raise RuntimeError("Sul server mancano GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET.")
+    await _release_connection()
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             "https://oauth2.googleapis.com/token",
@@ -444,6 +597,7 @@ async def _access_token(db: AsyncSession, mailbox: Mailbox) -> str:
 
 
 async def _gmail(client: httpx.AsyncClient, access: str, method: str, path: str, **kwargs) -> dict:
+    await _release_connection()
     response = await client.request(
         method,
         f"{GMAIL}{path}",
@@ -667,10 +821,13 @@ async def link_email_to_claims(
     return found
 
 
-async def _ensure_claim_link(db: AsyncSession, email: Email, claim_keys: list[ClaimMailKey]) -> None:
-    existing = await db.execute(select(EmailClaimLink.id).where(EmailClaimLink.email_id == email.id).limit(1))
-    if existing.first() is not None:
-        return
+async def _ensure_claim_link(
+    db: AsyncSession, email: Email, claim_keys: list[ClaimMailKey], *, known_unlinked: bool = False,
+) -> None:
+    if not known_unlinked:
+        existing = await db.execute(select(EmailClaimLink.id).where(EmailClaimLink.email_id == email.id).limit(1))
+        if existing.first() is not None:
+            return
     found = match_mail_to_claims(
         claim_keys,
         email.subject or "",
@@ -690,21 +847,30 @@ async def _ensure_claim_link(db: AsyncSession, email: Email, claim_keys: list[Cl
 
 
 async def _relink_unmatched(db: AsyncSession, tenant_id: str, claim_keys: list[ClaimMailKey]) -> int:
-    result = await db.execute(
-        select(Email)
-        .where(
-            Email.tenant_id == tenant_id,
-            Email.message_id.like("gmail:%"),
-            ~Email.id.in_(select(EmailClaimLink.email_id)),
-            Email.raw_headers.is_(None) | ~Email.raw_headers.contains('"match"'),
+    # Il cursore per ID evita che 200 mail realmente senza corrispondenza
+    # impediscano per sempre il recupero delle mail più vecchie.
+    cursor = ""
+    processed = 0
+    while True:
+        result = await db.execute(
+            select(Email)
+            .where(
+                Email.tenant_id == tenant_id,
+                Email.message_id.like("gmail:%"),
+                Email.id > cursor,
+                ~Email.id.in_(select(EmailClaimLink.email_id)),
+            )
+            .order_by(Email.id.asc())
+            .limit(200)
+            .with_for_update(skip_locked=True)
         )
-        .order_by(Email.received_at.desc())
-        .limit(200)
-    )
-    rows = list(result.scalars().all())
-    for email in rows:
-        await _ensure_claim_link(db, email, claim_keys)
-    return len(rows)
+        rows = list(result.scalars().all())
+        if not rows:
+            return processed
+        for email in rows:
+            await _ensure_claim_link(db, email, claim_keys, known_unlinked=True)
+        processed += len(rows)
+        cursor = rows[-1].id
 
 
 def _add_claim_links(db: AsyncSession, tenant_id: str, email_id: str, found: MailClaimMatch) -> None:
@@ -795,6 +961,7 @@ async def _store_one_attachment(
                 )
                 return "too_big"
             path = f"gmail/{mailbox.tenant_id}/{gmail_id}/{uuid.uuid4().hex}-{safe_name}"
+            await _release_connection()
             blob = await SupabaseStorageService.upload(
                 object_path=path,
                 content=content,
@@ -826,6 +993,7 @@ async def _store_one_attachment(
             )
             if attempt + 1 < ATTACHMENT_DOWNLOAD_ATTEMPTS:
                 delay = ATTACHMENT_RETRY_DELAYS_SECONDS[min(attempt, len(ATTACHMENT_RETRY_DELAYS_SECONDS) - 1)]
+                await _release_connection()
                 await _pause_before_attachment_retry(delay)
     logger.error(
         "Allegato Gmail non importato dopo i retry: mailbox=%s message=%s file=%s errore=%s",

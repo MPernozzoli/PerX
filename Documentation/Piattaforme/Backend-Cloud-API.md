@@ -1,6 +1,6 @@
 ---
 tags: [perx, piattaforma, backend, api]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Backend Cloud API
@@ -20,6 +20,37 @@ migrations/                # migrazioni Alembic (41+ revisioni)
 
 Stack e deploy → [[03-Stack-Tecnologico]], [[04-Infrastruttura-e-Deploy]]. Setup locale
 dettagliato → `backend/README.md`.
+
+## Pool di connessioni isolati e sync Gmail (2026-12-03)
+
+Indagine su `QueryCanceledError` (statement timeout su `mailboxes ... FOR UPDATE`) e
+`QueuePool limit of size 5 overflow 10` che facevano fallire le chiamate PSTN inbound. Causa
+radice e correzioni (dettaglio e criticità residue → [[06-Decisioni-e-Intenzioni-Future]]):
+
+- **Tre engine separati** in `app/core/database.py`: `api` (richieste normali), `realtime`
+  (webhook LiveKit, azioni chiamata, token, resolve → dependency `get_realtime_db`) e `background`
+  (sync Gmail, mail programmate, automazioni, workflow ispezioni/videoperizie). Dimensioni e
+  timeout in `config.py` (`DB_*_POOL_*`, `DB_*_STATEMENT_TIMEOUT_MS`). Ogni connessione ha
+  `application_name` (`perx-api|realtime|background`), `statement_timeout`, `lock_timeout` e
+  `idle_in_transaction_session_timeout` (saltati dietro PgBouncer/Supavisor). `GET /health/db-pools`
+  espone le metriche dei pool; `scripts/db_diagnostics.sql` raccoglie le query su
+  `pg_stat_activity`, `pg_locks`, `pg_blocking_pids()`.
+- **Gmail push senza lock**: `accept_push` non fa più `SELECT … FOR UPDATE` sulla mailbox né I/O
+  Gmail: salva l'evento in una transazione breve, risponde subito e schedula la sync sul pool
+  background. La serializzazione per mailbox è in `services/mailbox_sync_coordinator.py`
+  (single-flight + coalescing delle notifiche duplicate, semaforo globale
+  `GMAIL_SYNC_MAX_CONCURRENT`) più, tra istanze, una lease advisory Postgres per mailbox
+  (`mailbox_lease`, su connessione dedicata del pool background, non attiva dietro PgBouncer). Ogni chiamata HTTP (Gmail, token OAuth, Storage, retry allegati)
+  restituisce prima la connessione al pool (`_release_connection`), niente più "idle in transaction".
+- **Webhook LiveKit**: l'identificazione del chiamante (claim/rubrica) è best-effort in un
+  SAVEPOINT con `statement_timeout` di `VOICE_CALLER_LOOKUP_TIMEOUT_MS` (800 ms): se fallisce lo
+  squillo parte col solo numero. Il push VoIP APNs gira in un task a parte con sessione propria.
+  Latenza loggata (`webhook_handled`, `elapsed_ms`).
+- Corretti due bug in `livekit_webhook_service.py`: `normalize_sip_caller` restituiva sempre `None`
+  (corpo finito dopo il `return` di `inbound_did_candidates`) e un DID `39…` generava anche il
+  candidato errato `+3939…`.
+- Test: `tests/test_db_isolation_concurrency.py` (pool reali, sync Gmail simultanee + chiamate
+  inbound/outbound/interne, con controllo negativo sul pool condiviso).
 
 ## Test e CI
 
@@ -44,6 +75,7 @@ route e non va interpretata come copertura funzionale: test API/DB/auth restano 
 | CAT Dispatcher | `routes_cat_dispatcher.py` | Vedi [[CatDispatcher]] |
 | Videoperizia | `routes_videoperizia.py` | Vedi [[Videoperizia]]. Chiusa se il tenant non ha la capacità |
 | Regia | `routes_regia.py` | Profilo, stati, revisioni, questioni, regole, lavori con lease e scala L0–L4. Vedi [[Regia-Agenti-e-Tenant-Chiari]] |
+| Delega agente | `routes_agent_bridge.py` | Token breve su una sola pratica, lettura sintetica e apertura di questioni; nessuna approvazione o scrittura operativa |
 | Process jobs (Mac mini) | `routes_process_jobs.py` | Vedi [[04-Infrastruttura-e-Deploy]]. I job della Regia aggiungono fase, risorsa e livello |
 | Pianificazione | `routes_planning.py`, `routes_reporting.py`, `routes_routing.py`, `routes_rubrica.py` | Agenda, reportistica, instradamento, rubrica contatti |
 | Bignami | `routes_bignami.py` | Ponte verso lo schema Postgres `bignami` — vedi [[Altre-Web-App]] |
@@ -51,6 +83,10 @@ route e non va interpretata come copertura funzionale: test API/DB/auth restano 
 
 Per l'elenco esaustivo degli endpoint con verbo HTTP, vedi `backend/README.md` (mantenuto
 aggiornato per l'uso pratico/setup; i concetti architetturali restano qui).
+
+L'adattatore `backend/mcp/server.py` collega un client MCP locale stdio alla delega agente;
+richiede un ambiente Python separato con `backend/mcp/requirements.txt` e il token temporaneo
+in `PERX_AGENT_TOKEN`. Non è un endpoint MCP remoto né un'autenticazione OAuth per agenti.
 
 ## Modelli dati principali (`app/models/`)
 
@@ -108,8 +144,11 @@ app native e [[PerXHub]] (non ancora iniziato).
 
 Le revisioni Alembic più recenti indicano un focus su: **videoperizia** (sessioni, media,
 location ping, consolidamento stato, disconnessione assicurato), **comunicazioni** (core +
-estensioni), **device token/push**, **AI prompt versioning & routing runs**, **route planning**
-(CAT), **GDPR** (portale e actor), **domain routing per le app web**. Vedi
+estensioni e, con `045_perx_voice_pstn_mvp`, assegnazione DID/trunk e stato SIP LiveKit),
+**device token/push**, **AI prompt versioning & routing runs**, **route planning** (CAT), **GDPR**
+(portale e actor), **domain routing per le app web**. L'endpoint raw e firmato
+`POST /api/v1/communications/livekit/webhook` è il solo ingresso PSTN: ricava il tenant dalla
+numerazione/trunk provisionati, non dal client. Vedi [[Chiamate-PerX]] e
 [[05-Stato-Sviluppo-e-Roadmap]].
 
 ---

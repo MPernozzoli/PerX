@@ -1,6 +1,6 @@
 ---
 tags: [perx, decisioni, adr]
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 # Decisioni architetturali e intenzioni di sviluppo future
@@ -21,6 +21,121 @@ Motivazione: ...
 ```
 
 ---
+
+## 2026-12-02 — Esito del rifiuto di una chiamata PSTN
+
+L’utente ha rimandato la gestione dell’esito mostrato al chiamante quando PerX rifiuta una chiamata in ingresso. Il TODO in [[Chiamate-PerX]] prevede di confrontare le risposte SIP di LiveKit e DIDWW e valutare la segnalazione come occupato.
+
+## 2026-12-02 — Ricezione delle chiamate PerX Voice su iOS
+
+L'utente ha esteso il perimetro alle chiamate iOS sia in entrata sia in uscita. In ingresso, PushKit deve risvegliare l'app e CallKit deve mostrare la schermata nativa anche con iPhone bloccato. Il collaudo richiede una build firmata e la consegna APNs sul dispositivo.
+
+L'utente ha chiesto di abilitare anche la ricezione su iOS. Riutilizzare PushKit e CallKit e ottenere l'accesso alla stanza con l'azione Rispondi. La prova su iPhone dovrà verificare squillo, risposta e audio bidirezionale anche con schermo bloccato.
+
+## 2026-12-02 — Primo MVP PerX Voice macOS con DIDWW mediato da LiveKit
+
+Contesto: l'utente ha chiesto di progettare e realizzare un primo MVP per effettuare e ricevere
+chiamate nell'app Mac, partendo dalla specifica DIDWW/LiveKit già conservata nel vault.
+
+Decisione: il backend PerX è l'unico confine PSTN. Un numero assegnato persistente associa tenant,
+utente e ID opachi dei trunk LiveKit; il client invia soltanto la destinazione. L'outbound crea un
+partecipante SIP LiveKit lato server e l'inbound deriva il tenant dal DID/trunk contenuto in un
+webhook LiveKit verificato sul corpo raw. DIDWW e le sue credenziali restano esterni ai client e
+al database PerX. L'MVP registra chiamate/stati, usa la finestra Mac e il polling già presenti e
+chiude il partecipante SIP quando l'utente termina la chiamata.
+
+Attuazione: aggiunti migrazione `045_perx_voice_pstn_mvp`, SDK `livekit-api`, servizio PSTN,
+webhook LiveKit firmato, provisioning idempotente Chiari, validazione E.164/policy Italia e
+arbitraggio condizionale della prima risposta. I test automatici del confine backend sono verdi.
+Non sono stati creati/modificati trunk o dispatch rule, eseguiti deploy o chiamate reali.
+
+Intenzione successiva: prima attivazione controllata con webhook e test dispositivo/linea reali;
+poi identità di dispositivo e retry idempotente, supporto iOS, DTMF, trasferimento, associazione
+al sinistro e diario. Riferimento operativo e criteri di collaudo → [[Chiamate-PerX]].
+
+## 2026-12-02 — Migrazione Chiari e Regia globale
+
+Contesto: l'utente conferma il tenant `chiari` e l'unico utente
+`massimo.pernozzoli@chiarisrl.it`, e richiede di completare il flusso proveniente da
+`sinistri chiari`, risolvere filtri, consuntivo e associazioni mail e riconoscere Vittoria.
+
+Intenzione: estendere a tutta PerX la collaborazione tra agenti esterni e la Regia interna,
+con Apple Intelligence sul dispositivo per i compiti adatti, seguendo il modello della repo
+Chiari. L'esecuzione di azioni su sistemi esterni e le decisioni economiche restano soggette
+alle protezioni e all'approvazione del perito previste in [[Regia-Agenti-e-Tenant-Chiari]];
+il piano documentato distingue quanto già disponibile da quanto ancora da implementare.
+
+Attuazione del 2026-12-02: sincronizzazione incrementale Chiari validata con rollback e poi
+applicata al database PerX: 36 pratiche nuove e 57 stati sorgente più recenti, salvaguardando
+le scelte manuali e gli aggiornamenti PerX successivi. Verificati 309 sinistri, 258 chiusi,
+180 date di invio atto e 108 date di ritorno; Vittoria è presente in rubrica e associata a
+308 pratiche (una è AXA). Un ricalcolo dei legami Gmail ha aggiunto 28 associazioni; 240 mail
+restano senza corrispondenza. Il backend modificato non è ancora distribuito su Render.
+
+## 2026-12-02 — Telefonia DIDWW/LiveKit e gestione chiamate unificata
+
+Contesto: estendere le chiamate LiveKit esistenti alla rete telefonica per il tenant Chiari,
+portando interlocutore, sinistro e diario nella stessa UI. Implementazione nuova non avviata.
+
+Decisione: un solo flusso di squillo e risposta per voce interna, video interno e PSTN inbound.
+Il primo dispositivo che risponde acquisisce la chiamata; gli altri smettono di squillare e
+mostrano «Risposta su un altro dispositivo». Identificare il contatto e proporre un sinistro
+non equivale ad associare la chiamata. Consentire l'abbinamento anche a posteriori e una nota
+manuale sul contenuto; creare un'unica voce nel diario solo dopo un abbinamento effettivo.
+
+Intenzione post-MVP: trasferimento iPhone ↔ Mac nella stessa sessione senza interrompere SIP o
+creare un secondo log. Apple Handoff può aprire la UI; PerX coordina il cambio. Trascrizione e
+riassunto AI sono separati e subordinati alle verifiche privacy. Specifica → [[Chiamate-PerX]].
+
+## 2026-12-02 — Apple Intelligence: un solo percorso generativo verificabile
+
+Contesto: il riquadro «In sintesi» mostrava al perito un messaggio di fallback che ripeteva il
+prompt e affermava erroneamente che Apple Intelligence richiedesse un dispositivo compatibile,
+pur essendo disponibile sul Mac. Il problema non era il target (macOS 26 e SDK corrente), ma il
+codice: dichiarava disponibile il provider anche senza Foundation Models e sostituiva in silenzio
+la generazione con euristiche `NaturalLanguage`.
+
+Decisione: ogni risposta presentata come Apple Intelligence passa da `AppleAIService` e da
+`SystemLanguageModel.availability`; una sessione Foundation Models è creata per richiesta,
+senza transcript condiviso. Riassunti e riscritture usano guardrail di trasformazione testuale;
+il contenuto operativo è trattato come dato delimitato. La Dashboard non cambia provider senza
+dirlo: se la generazione fallisce usa un riepilogo locale esplicitamente indicato. Le
+Impostazioni mostrano lo stato effettivo e la causa dell'eventuale indisponibilità.
+
+Intenzione: completare la verifica manuale su hardware con Apple Intelligence attiva e, se
+necessario, calibrare i prompt per qualità e latenza prima di considerare chiuso il riesame
+dell'intera esperienza IA dell'app.
+
+## 2026-12-02 — Caricamento email su richiesta in Comunicazioni
+Nelle caselle standard, ogni riga visibile senza corpo poteva richiedere un download per
+costruire l'anteprima. Il download ora parte dal dettaglio. Il cambio casella usa le intestazioni
+in memoria e la selezione usa l'ID del messaggio. I filtri delle caselle elaborano copie dei dati
+in background. L'accesso a Principale continua a usare il contesto Core Data della vista per
+leggere i thread. Dettagli in [[Comunicazioni]].
+
+## 2026-12-02 — Meno lavoro sul thread principale in Dashboard e Sinistri
+La Dashboard ricalcola gli slot giornalieri su valori trasferibili in background. Le priorità
+delle task scadute sono calcolate sulla copia usata per l'anteprima, così aprire la pagina non
+pubblica modifiche al gestore dei task. I risultati della Dashboard vengono scartati quando la
+vista scompare o parte un aggiornamento più recente. La ripianificazione settimanale salva e
+pubblica una volta per passaggio, eliminando la codifica JSON ripetuta per ogni task.
+Il fetch delle revoche avviene solo nel
+dettaglio e include i soli riferimenti dell'evento, sempre con il filtro account e tenant.
+La lista Sinistri applica quel filtro dalla prima lettura e condivide il risultato fra il controllo
+di lista vuota e la tabella. La scansione di riordino della cartella Claims parte una volta per
+processo in background.
+
+## 2026-12-02 — Sidebar macOS nativa con una sola pagina montata
+Contesto: il tentativo del 2026-11-27 di evitare il costo della vista `SinistriView` sempre
+attiva aveva sostituito la sidebar con un `HStack` manuale. L'app perdeva così il comportamento
+nativo macOS della sidebar (ridimensionamento, comandi di sistema e toggle) e il passaggio fra
+sezioni restava percepito come lento per un passaggio intermedio allo scheletro.
+Decisione: `ContentView` usa `NavigationView`, che era già stabile nel progetto, con una `List`
+selezionabile e un solo dettaglio costruito dalla selezione corrente. Il toggle invia l'azione
+`NSSplitViewController.toggleSidebar(_:)` lungo la responder chain. Non si usa
+`NavigationSplitView`, noto per il crash `EXC_BAD_ACCESS` all'avvio.
+Motivazione: ripristinare la UX macOS senza reintrodurre l'istanza permanente di `SinistriView`
+né il doppio passaggio di layout della pagina vuota.
 
 ## 2026-11-27 — Piano di intervento aggiornato per Chiari/Regia
 Contesto: dopo la revisione dei commit `17fe7bb`…`0e87d10` (voce qui sotto), il piano
@@ -938,5 +1053,31 @@ Da verificare (non toccato): `aps-environment` e `com.apple.developer.aps-enviro
 nello stesso file perché il target è multipiattaforma; se compaiono errori analoghi su macOS
 valutare di tenere solo la chiave `com.apple.developer.*`. Vedi [[PerX-App-Principale]].
 
+## 2026-12-03 — Isolamento DB tra telefonia in tempo reale e sync Gmail
+Contesto: sui log Render comparivano `QueryCanceledError` su `mailboxes ... FOR UPDATE` e
+`QueuePool limit of size 5 overflow 10 ... timeout 30`, in concomitanza coi fallimenti delle chiamate
+PSTN inbound. Cause trovate nel codice: (1) `accept_push` teneva `FOR UPDATE` sulla mailbox e una
+connessione per l'intera sync, comprese le chiamate HTTP a Gmail/Storage (minuti); (2) più push
+duplicati sulla stessa mailbox si accodavano sul lock fino allo statement timeout, ciascuno con la
+sua connessione; (3) la sync/polling e le altre runtime tenevano transazioni aperte durante l'I/O
+("idle in transaction"); (4) webhook LiveKit, API e Gmail condividevano un solo pool 5+10 senza
+timeout lato server; (5) il webhook aspettava la risoluzione del chiamante e l'invio APNs prima di
+rispondere.
+Decisione: pool separati api/realtime/background, push Gmail senza lock con coalescing in memoria,
+rilascio della connessione prima di ogni I/O esterno, caller lookup best-effort, timeout lato server.
+Non è stato alzato `pool_size`/timeout dell'API. Vedi [[Backend-Cloud-API]].
+Non verificato (nessun accesso a Render/Postgres di produzione da questa sessione): la correlazione
+temporale puntuale coi log e i valori reali di `pg_stat_activity`; usare `backend/scripts/db_diagnostics.sql`
+e `GET /health/db-pools` in produzione per confermare dopo il deploy.
+Criticità residue: (a) multi-istanza: la lease advisory (`mailbox_lease`) evita sync parallele della stessa mailbox; se una
+istanza non la ottiene, la sync viene saltata e la notifica persa per quell'istanza è recuperata dal polling (90 s); la lease non
+funziona dietro PgBouncer in transaction mode; (b) l'autenticazione delle route chiamata (`get_current_active_user`)
+usa ancora il pool `api`: sotto saturazione API le azioni answer/end restano esposte → valutare una cache
+del token o un pool auth dedicato; (c) il budget connessioni totale (5+5 + 3+2 + 3+2 = 20 per istanza) va tenuto sotto
+`max_connections` del piano; con PgBouncer transaction mode i timeout lato server sono disattivati
+(`DB_SERVER_SETTINGS_ENABLED`); (d) le altre runtime in background (automazioni, ispezioni) tengono ancora
+sessioni lunghe, ma ora solo sul pool background; (e) lo stato "queued" di un evento push fallito è
+recuperato solo dal polling (90 s).
+
 ---
-Ultimo aggiornamento: 2026-11-27
+Ultimo aggiornamento: 2026-12-03

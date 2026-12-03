@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import BackgroundSessionLocal as AsyncSessionLocal
 from app.models.email import Email
 from app.services.gmail_sync_service import GmailSyncService
 from app.services.resend_email_service import ResendEmailMessage, ResendEmailService

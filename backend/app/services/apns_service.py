@@ -58,8 +58,9 @@ class APNsService:
         if missing:
             raise APNsConfigurationError(f"APNs not configured, missing: {', '.join(missing)}")
 
-    def _host(self) -> str:
-        return _SANDBOX_HOST if settings.APNS_USE_SANDBOX else _PRODUCTION_HOST
+    def _host(self, environment: Optional[str] = None) -> str:
+        sandbox = settings.APNS_USE_SANDBOX if environment is None else environment == "sandbox"
+        return _SANDBOX_HOST if sandbox else _PRODUCTION_HOST
 
     def _provider_token(self) -> str:
         # APNs tokens are valid up to 60 minutes; refresh every 40 minutes.
@@ -102,6 +103,7 @@ class APNsService:
         priority: int = 10,
         collapse_id: Optional[str] = None,
         expiration: Optional[int] = None,
+        environment: Optional[str] = None,
     ) -> bool:
         """
         Send a single push. Returns True on 2xx, False otherwise. Never raises
@@ -130,7 +132,7 @@ class APNsService:
             logger.warning("APNs send skipped: no bundle id (push_type=%s)", push_type)
             return False
 
-        url = f"{self._host()}/3/device/{device_token}"
+        url = f"{self._host(environment)}/3/device/{device_token}"
         headers = {
             "authorization": f"bearer {self._provider_token()}",
             "apns-topic": topic,

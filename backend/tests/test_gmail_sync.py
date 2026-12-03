@@ -9,6 +9,7 @@ from app.services.gmail_sync_service import (
     ATTACHMENTS_ON_GMAIL_NOTICE,
     _import_message,
     _recover_missing_attachments,
+    _relink_unmatched,
     _store_attachments,
     attachment_notice_fields,
     parse_gmail_message,
@@ -116,6 +117,47 @@ def test_mail_match_keeps_the_more_specific_name():
     )
     assert found.source == "nome_assicurato"
     assert [item.id for item in found.claims] == ["a"]
+
+
+def test_relink_scans_past_unmatched_first_page():
+    from datetime import datetime, timezone
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.models.email import EmailClaimLink
+
+    engine = create_engine("sqlite://")
+    Email.__table__.create(engine)
+    EmailClaimLink.__table__.create(engine)
+
+    class AsyncSessionAdapter:
+        def __init__(self, session):
+            self.session = session
+
+        async def execute(self, query):
+            return self.session.execute(query)
+
+        def add(self, obj):
+            self.session.add(obj)
+
+    with Session(engine) as session:
+        session.add_all([
+            Email(
+                id=f"{index:03}", tenant_id="tenant", message_id=f"gmail:{index}",
+                from_address="sender@example.com", received_at=datetime.now(timezone.utc),
+                subject="26-602322" if index == 200 else "Messaggio senza riferimenti",
+                raw_headers='{"match": null, "sinistroRef": null}',
+            )
+            for index in range(201)
+        ])
+        session.commit()
+        count = asyncio.run(_relink_unmatched(AsyncSessionAdapter(session), "tenant", _claims()))
+        session.flush()
+        assert count == 201
+        link = session.query(EmailClaimLink).one()
+        assert (link.email_id, link.claim_id) == ("200", "a")
+        assert json.loads(session.get(Email, "200").raw_headers)["sinistroRef"] == "26-602322"
 
 
 def test_mail_match_skips_two_different_names_of_the_same_length():

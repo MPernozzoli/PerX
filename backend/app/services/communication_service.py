@@ -8,12 +8,10 @@ import logging
 import re
 import secrets
 import uuid
-
-logger = logging.getLogger(__name__)
 from datetime import datetime, timezone, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update as sql_update
+from sqlalchemy import or_, select, update as sql_update
 
 from app.models.communication import (
     Call,
@@ -47,9 +45,35 @@ from app.services.communication_contact_resolver import CommunicationContactReso
 from app.services.communication_extension_service import CommunicationExtensionService
 from app.services.livekit_token_service import LiveKitGrant, LiveKitTokenService
 from app.services.communication_routing_engine import CommunicationRoutingEngine
+from app.services.pstn_service import (
+    PSTNDestinationError,
+    PSTNError,
+    PerXVoicePSTNService,
+    destination_is_allowed,
+    normalize_phone_number,
+)
 from app.services.telecom_provider_adapter import NormalizedProviderEvent, adapter_for_provider
 
+logger = logging.getLogger(__name__)
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+_PSTN_PROVIDER = "didww"
+_PSTN_INBOUND_CONNECTING_STATE = "connecting"
+
+
+def is_pstn_inbound_session(session: CommunicationSession, call: Call | None) -> bool:
+    """Whether SIP/media, rather than a UI action, owns final activation."""
+    return bool(
+        session.external_provider == _PSTN_PROVIDER
+        and call is not None
+        and call.direction == "inbound"
+    )
+
+
+def should_ignore_non_owner_termination(
+    *, answered_by_device_id: str | None, request_device_id: str | None
+) -> bool:
+    """Protect the winning device from a stale CallKit/UI end on another device."""
+    return bool(answered_by_device_id and answered_by_device_id != request_device_id)
 
 
 class CommunicationService:
@@ -102,6 +126,12 @@ class CommunicationService:
         context: CommunicationContext,
     ) -> CommunicationStartResponse:
         destination = await self._resolve_target_id(db, current_user.tenant_id, destination)
+        # A client may still identify an external phone as `telecom_provider` for
+        # backwards compatibility. The transport is a server-side decision: all
+        # PSTN traffic enters LiveKit through a provisioned DIDWW-backed trunk.
+        if destination.destination_type.value == "external_phone":
+            return await self._start_pstn_communication(db, current_user, destination, context)
+
         session = CommunicationSession(
             id=str(uuid.uuid4()),
             tenant_id=current_user.tenant_id,
@@ -201,19 +231,167 @@ class CommunicationService:
             livekit_token=livekit_token,
         )
 
+    async def _start_pstn_communication(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        destination: CommunicationDestination,
+        context: CommunicationContext,
+    ) -> CommunicationStartResponse:
+        """Persist, then originate an outbound DIDWW/LiveKit SIP call.
+
+        Persisting before the provider request gives webhook deliveries a stable
+        PerX record to update. The caller never supplies a trunk, a DID, or a
+        provider credential; all three are selected from the authenticated
+        user's provisioned phone-number assignment.
+        """
+        try:
+            e164_destination = normalize_phone_number(destination.raw_value)
+        except PSTNDestinationError:
+            raise
+        if not destination_is_allowed(e164_destination):
+            raise PSTNDestinationError("Le chiamate internazionali non sono abilitate.")
+
+        pstn = PerXVoicePSTNService()
+        phone_number = await pstn.default_outbound_number(db, current_user)
+        destination.target_id = e164_destination
+        destination.raw_value = e164_destination
+        destination.suggested_caller_id = phone_number.e164
+        destination.transport = destination.transport.__class__.livekit
+
+        session_id = str(uuid.uuid4())
+        call_id = str(uuid.uuid4())
+        room_name = self._room_name(current_user.tenant_id, call_id)
+        now = datetime.now(timezone.utc)
+        session = CommunicationSession(
+            id=session_id,
+            tenant_id=current_user.tenant_id,
+            claim_id=destination.context_claim_id or context.claim_id,
+            created_by_user_id=current_user.id,
+            scheduled_communication_id=context.scheduled_communication_id,
+            destination_type="external_phone",
+            transport="livekit",
+            state="dialing",
+            display_name=destination.display_name or e164_destination,
+            livekit_room_name=room_name,
+            external_provider="didww",
+            metadata_json={
+                "raw_destination": e164_destination,
+                "service_contract": "startCommunication(destination, context)",
+                "phone_number_id": phone_number.id,
+            },
+            started_at=now,
+        )
+        call = Call(
+            id=call_id,
+            tenant_id=current_user.tenant_id,
+            session_id=session_id,
+            claim_id=session.claim_id,
+            phone_number_id=phone_number.id,
+            direction="outbound",
+            state="dialing",
+            from_value=phone_number.e164,
+            to_value=e164_destination,
+            caller_id=phone_number.e164,
+            provider="didww",
+            livekit_room_name=room_name,
+            livekit_participant_identity=f"pstn:{call_id}",
+            ring_started_at=now,
+            started_at=now,
+        )
+        db.add(session)
+        await db.flush()
+        db.add(call)
+        await db.flush()
+        db.add_all([
+            CallParticipant(
+                id=str(uuid.uuid4()),
+                tenant_id=session.tenant_id,
+                session_id=session.id,
+                call_id=call.id,
+                participant_type="internal_user",
+                user_id=current_user.id,
+                display_name=current_user.full_name or current_user.email,
+                livekit_identity=f"user:{current_user.id}",
+                role="caller",
+            ),
+            CallParticipant(
+                id=str(uuid.uuid4()),
+                tenant_id=session.tenant_id,
+                session_id=session.id,
+                call_id=call.id,
+                participant_type="sip",
+                display_name=destination.display_name or e164_destination,
+                phone_number=e164_destination,
+                livekit_identity=call.livekit_participant_identity,
+                role="callee",
+            ),
+        ])
+        self._log(
+            db, session, call.id, current_user.id, "livekit.sip.outbound_requested", "dialing",
+            {"destination": e164_destination, "phone_number_id": phone_number.id, "room_name": room_name},
+        )
+        await db.commit()
+
+        try:
+            participant = await pstn.originate(
+                phone_number=phone_number,
+                call=call,
+                destination=e164_destination,
+                room_name=room_name,
+                user=current_user,
+            )
+        except PSTNError:
+            session.state = "failed"
+            session.ended_at = datetime.now(timezone.utc)
+            call.state = "failed"
+            call.failure_reason = "livekit_sip_origination_failed"
+            call.completed_at = session.ended_at
+            self._log(db, session, call.id, current_user.id, "livekit.sip.outbound_failed", "failed", {})
+            await db.commit()
+            raise
+
+        call.livekit_participant_identity = participant.participant_identity
+        call.livekit_sip_call_id = participant.sip_call_id
+        call.livekit_sip_call_id_full = participant.sip_call_id_full
+        call.provider_call_id = participant.sip_call_id_full or participant.sip_call_id
+        session.provider_session_id = call.provider_call_id
+        session.state = "ringing"
+        call.state = "ringing"
+        self._log(
+            db, session, call.id, current_user.id, "livekit.sip.outbound_created", "ringing",
+            {"participant_identity": participant.participant_identity, "sip_call_id": participant.sip_call_id},
+        )
+        livekit_token = self.mint_livekit_token_for_session_row(session, current_user, call.id)
+        await db.commit()
+        return CommunicationStartResponse(
+            session_id=session.id,
+            call_id=call.id,
+            state=session.state,
+            destination=destination,
+            created_at=session.created_at or now,
+            livekit_token=livekit_token,
+        )
+
     async def list_incoming_calls(
         self,
         db: AsyncSession,
         current_user: User,
     ) -> CommunicationIncomingCallListResponse:
-        # Lazily expire sessions still stuck in ringing/pending after the cutoff.
-        # This handles callers who abandoned without sending an explicit end action.
+        # Lazily expire only ordinary internal LiveKit sessions. A PSTN inbound
+        # SIP participant is owned by LiveKit/DIDWW: marking it expired locally
+        # without removing that participant leaves the upstream INVITE ringing
+        # until the provider times out. Its terminal webhook is authoritative.
         _cutoff = datetime.now(timezone.utc) - timedelta(seconds=45)
         await db.execute(
             sql_update(CommunicationSession)
             .where(
                 CommunicationSession.tenant_id == current_user.tenant_id,
                 CommunicationSession.transport == "livekit",
+                or_(
+                    CommunicationSession.external_provider.is_(None),
+                    CommunicationSession.external_provider != _PSTN_PROVIDER,
+                ),
                 CommunicationSession.state.in_(["pending", "ringing"]),
                 CommunicationSession.created_at < _cutoff,
             )
@@ -271,8 +449,18 @@ class CommunicationService:
         session = result.scalar_one_or_none()
         if session is None:
             raise ValueError("Communication session not found")
+        participant = await db.execute(
+            select(CallParticipant.id).where(
+                CallParticipant.session_id == session.id,
+                CallParticipant.user_id == current_user.id,
+            ).limit(1)
+        )
+        if session.created_by_user_id != current_user.id and participant.scalar_one_or_none() is None:
+            raise ValueError("Utente non autorizzato per questa chiamata")
         if session.transport != "livekit" or not session.livekit_room_name:
             raise ValueError("Communication session is not a LiveKit session")
+        if session.external_provider == "didww" and session.created_by_user_id != current_user.id:
+            raise ValueError("Per accedere alla chiamata in ingresso usa Rispondi")
         if session.state in {"completed", "failed", "cancelled", "expired"}:
             raise ValueError("Communication session is closed")
         return self.mint_livekit_token_for_session_row(
@@ -286,10 +474,15 @@ class CommunicationService:
         session: CommunicationSession,
         current_user: User,
         call_id: str | None,
+        device_id: str | None = None,
     ) -> CommunicationLiveKitTokenResponse:
         grant = LiveKitGrant(can_subscribe=True, can_publish=True, can_publish_data=True)
+        # Room participant identities are scoped to a room. Device-scoping an
+        # answer token avoids an unintended second connection replacing the
+        # winning device while retaining the stable user identity in PerX data.
+        identity = f"user:{current_user.id}:{device_id}" if device_id else f"user:{current_user.id}"
         minted = LiveKitTokenService.mint(
-            identity=f"user:{current_user.id}",
+            identity=identity,
             room_name=session.livekit_room_name or self._room_name(session.tenant_id, session.id),
             grant=grant,
             display_name=current_user.full_name or current_user.email,
@@ -313,6 +506,7 @@ class CommunicationService:
             session_id=session.id,
             call_id=call_id,
             display_name=current_user.full_name or current_user.email,
+            is_pstn=session.external_provider == _PSTN_PROVIDER,
         )
 
     async def handle_provider_webhook(
@@ -422,6 +616,7 @@ class CommunicationService:
         current_user: User,
         session_id: str,
         action_type: CommunicationNotificationActionType,
+        device_id: str | None = None,
     ) -> CommunicationSessionActionResponse:
         result = await db.execute(
             select(CommunicationSession, Call)
@@ -437,27 +632,142 @@ class CommunicationService:
             raise ValueError("Communication session not found")
         session, call = row
 
+        participant = await db.execute(
+            select(CallParticipant.id).where(
+                CallParticipant.session_id == session.id,
+                CallParticipant.user_id == current_user.id,
+            ).limit(1)
+        )
+        if session.created_by_user_id != current_user.id and participant.scalar_one_or_none() is None:
+            raise ValueError("Utente non autorizzato per questa chiamata")
+
         livekit_token = None
         provider_action: dict = {}
         open_claim = False
         state = session.state
         _call_ended_user_ids: list[str] = []
 
+        # Once a device won the answer lease, a delayed decline/end from any
+        # other device must only dismiss that local UI. It must not remove the
+        # shared SIP participant or end an internal/video room.
+        if (
+            action_type == CommunicationNotificationActionType.end
+            and should_ignore_non_owner_termination(
+                answered_by_device_id=session.answered_by_device_id,
+                request_device_id=device_id,
+            )
+        ):
+            provider_action = {
+                "type": "termination_ignored_non_owner",
+                "owner_device_id": session.answered_by_device_id,
+            }
+            self._log(
+                db,
+                session,
+                call.id if call else None,
+                current_user.id,
+                "communication.notification_action.end_ignored_non_owner",
+                session.state,
+                {"request_device_id": device_id, "provider_action": provider_action},
+            )
+            await db.commit()
+            logger.info(
+                "perx_voice.lifecycle %s",
+                {
+                    "event": "termination_ignored_non_owner",
+                    "session_id": session.id,
+                    "call_id": call.id if call else None,
+                    "state": session.state,
+                },
+            )
+            return CommunicationSessionActionResponse(
+                session_id=session.id,
+                call_id=call.id if call else None,
+                action_type=action_type,
+                state=session.state,
+                claim_id=session.claim_id,
+                open_claim=False,
+                provider_action=provider_action,
+            )
+
         if action_type in {
             CommunicationNotificationActionType.answer,
             CommunicationNotificationActionType.answer_and_open_claim,
         }:
-            session.state = "active"
+            now = datetime.now(timezone.utc)
+            is_pstn_inbound = is_pstn_inbound_session(session, call)
+            claimed_state = _PSTN_INBOUND_CONNECTING_STATE if is_pstn_inbound else "active"
+
+            # A mobile OS can retry the same answer request after a transient
+            # network failure. The winning device receives a fresh scoped token
+            # without allowing another device to take over the call.
+            if (
+                is_pstn_inbound
+                and session.state == _PSTN_INBOUND_CONNECTING_STATE
+                and session.answered_by_user_id == current_user.id
+                and session.answered_by_device_id == device_id
+            ):
+                livekit_token = self.mint_livekit_token_for_session_row(
+                    session=session,
+                    current_user=current_user,
+                    call_id=call.id if call else None,
+                    device_id=device_id,
+                )
+                self._log(
+                    db,
+                    session,
+                    call.id if call else None,
+                    current_user.id,
+                    "communication.notification_action.answer_retry",
+                    session.state,
+                    {"device_id": device_id},
+                )
+                await db.commit()
+                return CommunicationSessionActionResponse(
+                    session_id=session.id,
+                    call_id=call.id if call else None,
+                    action_type=action_type,
+                    state=session.state,
+                    claim_id=session.claim_id,
+                    open_claim=False,
+                    livekit_token=livekit_token,
+                )
+
+            claim_result = await db.execute(
+                sql_update(CommunicationSession)
+                .where(
+                    CommunicationSession.id == session.id,
+                    CommunicationSession.tenant_id == current_user.tenant_id,
+                    CommunicationSession.state.in_(["pending", "ringing"]),
+                    CommunicationSession.answered_by_user_id.is_(None),
+                )
+                .values(
+                    state=claimed_state,
+                    answered_by_user_id=current_user.id,
+                    answered_by_device_id=device_id,
+                    answer_claimed_at=now,
+                )
+            )
+            if claim_result.rowcount != 1:
+                raise ValueError("Chiamata già risposta o terminata su un altro dispositivo")
+            session.state = claimed_state
+            session.answered_by_user_id = current_user.id
+            session.answered_by_device_id = device_id
+            session.answer_claimed_at = now
             if call:
-                call.state = "active"
-                call.answered_at = datetime.now(timezone.utc)
-            state = "active"
+                call.state = claimed_state
+                # The actual SIP answer is observed in the signed LiveKit
+                # participant update, after the client subscribed/published.
+                if not is_pstn_inbound:
+                    call.answered_at = now
+            state = claimed_state
             open_claim = action_type == CommunicationNotificationActionType.answer_and_open_claim and bool(session.claim_id)
             if session.transport == "livekit":
                 livekit_token = self.mint_livekit_token_for_session_row(
                     session=session,
                     current_user=current_user,
                     call_id=call.id if call else None,
+                    device_id=device_id,
                 )
             elif session.external_provider and call and call.provider_call_id:
                 adapter = adapter_for_provider(session.external_provider)
@@ -468,6 +778,14 @@ class CommunicationService:
             if call:
                 call.state = "ended"
                 call.completed_at = datetime.now(timezone.utc)
+                if session.transport == "livekit" and call.livekit_participant_identity:
+                    try:
+                        provider_action = await PerXVoicePSTNService().hangup(
+                            room_name=session.livekit_room_name,
+                            participant_identity=call.livekit_participant_identity,
+                        )
+                    except PSTNError as exc:
+                        provider_action = {"type": "livekit_sip_hangup_failed", "detail": str(exc)}
             state = "ended"
             # Collect participant IDs now so we can broadcast after commit
             _p_result = await db.execute(

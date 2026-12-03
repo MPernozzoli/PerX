@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 
 from app.core.config import settings
-from app.core.database import engine, Base, get_db_context
+from app.core.database import get_db_context, all_pool_status
 from app.core.logging import setup_logging
 from app.api.v1 import (
     routes_actors,
@@ -51,11 +51,12 @@ from app.api.v1 import (
     routes_realtime,
     routes_devices,
     routes_regia,
+    routes_agent_bridge,
 )
 from app.services.inspection_workflow_service import InspectionAutomationRuntime
 from app.services.video_inspection_workflow_service import VideoInspectionAutomationRuntime
 from app.services.automation_service import AutomationRuntime
-from app.services.gmail_sync_service import GmailSyncRuntime
+from app.services.gmail_sync_service import GmailSyncRuntime, GmailSyncService
 from app.services.scheduled_email_service import ScheduledEmailRuntime
 
 
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
     await InspectionAutomationRuntime.stop()
     await AutomationRuntime.stop()
     await GmailSyncRuntime.stop()
+    await GmailSyncService.drain_background()
     await ScheduledEmailRuntime.stop()
 
 
@@ -135,6 +137,7 @@ app.include_router(routes_folder_packages.router, prefix="/api/v1/folder-package
 app.include_router(routes_realtime.router, prefix="/api/v1/realtime", tags=["realtime"])
 app.include_router(routes_devices.router, prefix="/api/v1/devices", tags=["devices"])
 app.include_router(routes_regia.router, prefix="/api/v1/regia", tags=["regia"])
+app.include_router(routes_agent_bridge.router, prefix="/api/v1/agent", tags=["agent-bridge"])
 
 
 @app.get("/")
@@ -145,6 +148,12 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+
+
+@app.get("/health/db-pools")
+async def health_db_pools():
+    """Connection counts of the isolated pools (api / realtime / background)."""
+    return all_pool_status()
 
 
 @app.exception_handler(Exception)
