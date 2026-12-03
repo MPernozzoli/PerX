@@ -1,6 +1,6 @@
 ---
 tags: [perx, piattaforma, web, catdispatcher]
-updated: 2026-11-26
+updated: 2026-12-03
 ---
 
 # CAT Dispatcher (`apps/catdispatcher`)
@@ -49,6 +49,11 @@ Il primo algoritmo di route planning è **volutamente deterministico** (ordina a
 schedulati poi richieste per priorità): la struttura dati è pronta per sostituirlo con un
 ottimizzatore geografico senza cambiare il contratto API.
 
+Nota 2026-12-03: `CATSidebar.tsx` e `CATBottomBar.tsx` mostrano i CAT disponibili nella mappa
+per gli **operatori**. Verificare che queste viste non siano esposte agli assicurati; nelle viste
+assicurato mostrare solo le fasce, senza conteggi o nominativi dei CAT. Il selettore del portale
+attualmente mostra un conteggio e va corretto: vedi [[Portal-Web-Assicurati]].
+
 Dominio principale deciso il 2026-11-26: `catdispatcher.perx.it`.
 `catdispatcher.pynkstudio.eu` resta un alias secondario; `catdispatcher.it` e
 `www.catdispatcher.it` possono restare alias/redirect storici durante la migrazione. Vedi
@@ -80,4 +85,4 @@ visualizzazione/interrogazione mappa → supporto assegnazione geografica → fi
 [[05-Stato-Sviluppo-e-Roadmap]] per lo stato di integrazione nel gateway Vercel unico.
 
 ---
-Ultimo aggiornamento: 2026-11-26
+Ultimo aggiornamento: 2026-12-03

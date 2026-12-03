@@ -1,8 +1,17 @@
 # PerX Insight Studio (landing marketing)
 
-Landing di `perx.it`: home `/`, percorso prodotto `/come-funziona`.
+Landing di `perx.it`: home localizzate `/it` e `/en`, percorso prodotto
+`/it/come-funziona` e `/en/how-it-works`.
 Dettaglio → vault
 [`Documentation/Piattaforme/Altre-Web-App.md`](../../Documentation/Piattaforme/Altre-Web-App.md).
+
+## Modulo di contatto
+
+`POST /api/contact` registra il lead nel CRM di admin.pynkstudio.eu (origine `perx-site`) e invia
+con Resend l’avviso a `info@perx.it` e la conferma al mittente. Variabili solo server:
+`RESEND_API_KEY` (obbligatoria per le email, dominio `perx.it` verificato) e
+`PYNK_CRM_CONTACT_URL` (facoltativa, default sul CRM di produzione: in locale puntarla altrove per
+non creare lead veri).
 
 ## Comandi
 
@@ -15,8 +24,8 @@ npm run check
 npm run build
 ```
 
-## Screenshot della pratica demo
+## Percorso della pratica demo
 
-1. Cattura le schermate elencate in `src/content/pratica-demo.ts` (stessi dati inventati).
-2. Salva i PNG in `src/assets/story/` con i filename previsti.
-3. Registra l’import in `src/components/story/story-assets.ts`.
+Il percorso marketing usa una pratica inventata da fenomeno elettrico. La selezione delle fasce
+riusa il componente del portale assicurati; le superfici native sono interpretazioni web delle
+viste SwiftUI. L'esperienza è una simulazione, senza invii o chiamate reali.

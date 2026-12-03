@@ -6,6 +6,7 @@ import { startTransition, useEffect, useState } from "react";
 import { ClaimPageHeader, SessionMissingState } from "@/components/claim-page-primitives";
 import { MapPinEditor } from "@/components/map-pin-editor";
 import { SectionCard } from "@/components/section-card";
+import { InspectionAvailabilityGrid } from "@/components/inspection-availability-grid";
 import { usePortalClaimData } from "@/components/use-portal-claim-data";
 import {
   formatDateTime,
@@ -571,59 +572,15 @@ export function ClaimInspectionPage() {
               ) : null}
 
               {hasInspectionAvailability ? (
-                <div className="inspection-days-grid">
-                  {inspectionOverview.availability_days.map((day) => (
-                    <article
-                      key={day.date}
-                      className={`inspection-day-card${
-                        !day.is_available ? " inspection-day-card--disabled" : ""
-                      }`}
-                    >
-                      <div className="inspection-day-card__header">
-                        <strong>{formatInspectionDayLabel(day.date)}</strong>
-                        <span>
-                          {day.is_available
-                            ? `${day.slot_count} fasce disponibili`
-                            : "Nessuna disponibilità"}
-                        </span>
-                      </div>
-
-                      {day.slots.length > 0 ? (
-                        <div className="inspection-slot-grid">
-                          {day.slots.map((slot) => {
-                            const slotKey = buildInspectionSlotKey(slot.date, slot.label);
-                            const isSelected = selectedInspectionSlotKeys.includes(slotKey);
-
-                            return (
-                              <button
-                                key={slot.id}
-                                type="button"
-                                className={`inspection-slot-button${
-                                  isSelected ? " inspection-slot-button--selected" : ""
-                                }`}
-                                disabled={!inspectionOverview.address_confirmed || inspectionLocked}
-                                onClick={() => {
-                                  setSelectedInspectionSlotKeys((current) =>
-                                    current.includes(slotKey)
-                                      ? current.filter((item) => item !== slotKey)
-                                      : [...current, slotKey]
-                                  );
-                                }}
-                              >
-                                <strong>{slot.label}</strong>
-                                <span>{slot.available_cat_count} CAT compatibili</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <p className="support-copy">
-                          Questa giornata resta non disponibile per tutti i CAT della zona.
-                        </p>
-                      )}
-                    </article>
-                  ))}
-                </div>
+                <InspectionAvailabilityGrid
+                  days={inspectionOverview.availability_days}
+                  selectedKeys={selectedInspectionSlotKeys}
+                  formatDay={formatInspectionDayLabel}
+                  disabled={!inspectionOverview.address_confirmed || inspectionLocked}
+                  onToggle={(slotKey) => setSelectedInspectionSlotKeys((current) =>
+                    current.includes(slotKey) ? current.filter((item) => item !== slotKey) : [...current, slotKey]
+                  )}
+                />
               ) : (
                 <p className="feedback">
                   Nessuna finestra utile rilevata nell&apos;orizzonte corrente di pianificazione.

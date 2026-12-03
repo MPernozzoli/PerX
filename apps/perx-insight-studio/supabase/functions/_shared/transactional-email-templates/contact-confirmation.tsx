@@ -10,12 +10,29 @@ interface ContactConfirmationProps {
   name?: string
   company?: string
   message?: string
+  locale?: 'it' | 'en'
 }
 
-const ContactConfirmationEmail = ({ name, company, message }: ContactConfirmationProps) => (
-  <Html lang="it" dir="ltr">
+const ContactConfirmationEmail = ({ name, company, message, locale = 'it' }: ContactConfirmationProps) => {
+  const english = locale === 'en'
+  const copy = english
+    ? {
+        preview: 'Thank you for contacting us — the PerX team will reply shortly',
+        greeting: name ? `Hello ${name}! 👋` : 'Thank you for contacting us! 👋',
+        body: 'Thank you for your interest in PerX. We have received your enquiry and will get in touch shortly with the information you need.',
+        company: 'Firm / Company', message: '📩 Your message', signOff: 'Speak soon,', team: 'The PerX team', rights: 'All rights reserved',
+      }
+    : {
+        preview: 'Grazie per averci contattato — il team PerX ti risponderà al più presto',
+        greeting: name ? `Ciao ${name}! 👋` : 'Grazie per averci contattato! 👋',
+        body: 'Grazie per il tuo interesse verso PerX. Abbiamo ricevuto la tua richiesta e ti contatteremo al più presto per fornirti tutte le informazioni di cui hai bisogno.',
+        company: 'Studio/Azienda', message: '📩 Il tuo messaggio', signOff: 'A presto,', team: 'Il Team PerX', rights: 'Tutti i diritti riservati',
+      }
+
+  return (
+  <Html lang={locale} dir="ltr">
     <Head />
-    <Preview>Grazie per averci contattato — il team PerX ti risponderà al più presto</Preview>
+    <Preview>{copy.preview}</Preview>
     <Body style={main}>
       <Container style={container}>
         {/* Gradient top bar */}
@@ -29,48 +46,47 @@ const ContactConfirmationEmail = ({ name, company, message }: ContactConfirmatio
 
         {/* Main content */}
         <Section style={contentSection}>
-          <Heading style={h1}>
-            {name ? `Ciao ${name}! 👋` : 'Grazie per averci contattato! 👋'}
-          </Heading>
+          <Heading style={h1}>{copy.greeting}</Heading>
 
           <Text style={text}>
-            Grazie per il tuo interesse verso <strong>PerX</strong>. Abbiamo ricevuto la tua richiesta e ti contatteremo al più presto per fornirti tutte le informazioni di cui hai bisogno.
+            {copy.body}
           </Text>
 
           {company && (
             <Section style={companyBox}>
-              <Text style={companyLabel}>Studio/Azienda</Text>
+              <Text style={companyLabel}>{copy.company}</Text>
               <Text style={companyValue}>{company}</Text>
             </Section>
           )}
 
           {message && (
             <Section style={messageBox}>
-              <Text style={messageLabel}>📩 Il tuo messaggio</Text>
+              <Text style={messageLabel}>{copy.message}</Text>
               <Text style={messageValue}>"{message}"</Text>
             </Section>
           )}
 
           <Hr style={divider} />
 
-          <Text style={signOff}>A presto,</Text>
-          <Text style={teamName}>Il Team PerX</Text>
+          <Text style={signOff}>{copy.signOff}</Text>
+          <Text style={teamName}>{copy.team}</Text>
           <Text style={subBrand}>PynkStudio</Text>
         </Section>
 
         {/* Footer */}
         <Section style={footer}>
           <Text style={footerText}>© 2025 PerX by PynkStudio</Text>
-          <Text style={footerSubText}>Tutti i diritti riservati</Text>
+          <Text style={footerSubText}>{copy.rights}</Text>
         </Section>
       </Container>
     </Body>
   </Html>
-)
+  )
+}
 
 export const template = {
   component: ContactConfirmationEmail,
-  subject: 'Grazie per il tuo interesse in PerX',
+  subject: (data: Record<string, any>) => data.locale === 'en' ? 'Thank you for your interest in PerX' : 'Grazie per il tuo interesse in PerX',
   displayName: 'Conferma contatto',
   previewData: { name: 'Marco', company: 'Studio Legale Rossi', message: 'Vorrei sapere di più su PerX per il mio studio.' },
 } satisfies TemplateEntry
