@@ -214,7 +214,10 @@ class CommunicationAnalysisService {
                 type: .textAnalysis,
                 priority: .primary,
                 preferredProvider: .appleIntelligence,
-                parameters: ["text": AnyCodable(prompt)]
+                parameters: [
+                    "text": AnyCodable(prompt),
+                    "responseFormat": AnyCodable("json")
+                ]
             )
             
             let result = await withCheckedContinuation { continuation in
@@ -303,8 +306,18 @@ class CommunicationAnalysisService {
     }
     
     private func parseSemanticResponse(_ text: String) -> SemanticAnalysisResult {
-        // Prova a parsare JSON
-        if let data = text.data(using: .utf8),
+        // Foundation Models è istruito a restituire JSON puro. Estraiamo comunque l'oggetto
+        // centrale per tollerare una risposta con testo accidentale attorno al JSON.
+        let jsonText: String
+        if let start = text.firstIndex(of: "{"),
+           let end = text.lastIndex(of: "}"),
+           start <= end {
+            jsonText = String(text[start...end])
+        } else {
+            jsonText = text
+        }
+
+        if let data = jsonText.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let summary = json["summary"] as? String ?? ""
             let keyPoints = json["keyPoints"] as? [String] ?? []

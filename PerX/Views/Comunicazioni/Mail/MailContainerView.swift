@@ -39,16 +39,20 @@ struct MailContainerView: View {
         .sheet(isPresented: $showSettings) {
             MailboxSettingsView(viewModel: viewModel)
         }
-        .onAppear {
-            if selectedMailboxId == "PRINCIPALE" {
-                selectedMailboxId = "INBOX"
-            }
-            Task { @MainActor in
+        .onChange(of: selectedMailboxId, initial: true) { _, mailbox in
+            selectedEmail = nil
+            selectedThread = nil
+            filterTask?.cancel()
+            if mailbox == "PRINCIPALE" {
                 updateFilteredThreads()
             }
         }
         .onChange(of: viewModel.accountGeneration) { _, _ in
             selectedMailboxId = "INBOX"
+            selectedEmail = nil
+            selectedThread = nil
+            cachedFilteredThreads = []
+            filteredMailbox = nil
         }
         .onChange(of: searchText) { _, _ in
             updateFilteredThreads()
@@ -56,32 +60,12 @@ struct MailContainerView: View {
         .onChange(of: filterByUnread) { _, _ in
             updateFilteredThreads()
         }
-        .onChange(of: principaleViewModel.displayedThreads.count) { _, _ in
-            // Aggiorna i thread filtrati quando cambia il numero di thread visualizzati
-            // ma solo se è già stata calcolata la cache iniziale e non stiamo rigenerando
-            if hasComputedFilter && !isRegenerating {
+        .onReceive(principaleViewModel.$displayedThreads) { _ in
+            if !isRegenerating {
                 updateFilteredThreads()
             }
         }
-        .onChange(of: selectedEmail) { oldValue, newValue in
-            // Priorità massima per download quando viene selezionata una mail
-            if let email = newValue {
-                let emailRepository = EmailRepository.shared
-                if let cachedEmail = emailRepository.getEmail(byId: email.id) {
-                    // Se il body non è presente, prioritizza il download
-                    if cachedEmail.body == nil || cachedEmail.body?.isEmpty == true {
-                        Task {
-                            await EmailQueueService.shared.prioritizeEmail(email.id)
-                        }
-                    }
-                } else {
-                    // Email non in repository, prioritizza immediatamente
-                    Task {
-                        await EmailQueueService.shared.prioritizeEmail(email.id)
-                    }
-                }
-            }
-        }
+        .onDisappear { filterTask?.cancel() }
     }
 
     
@@ -231,7 +215,6 @@ struct MailContainerView: View {
                             
                             // Reset cache per evitare accessi concorrenti
                             await MainActor.run {
-                                hasComputedFilter = false
                                 cachedFilteredThreads = []
                             }
                             
@@ -350,7 +333,6 @@ struct MailContainerView: View {
                             
                             // Reset cache per evitare accessi concorrenti
                             await MainActor.run {
-                                hasComputedFilter = false
                                 cachedFilteredThreads = []
                             }
                             
@@ -435,8 +417,21 @@ struct MailContainerView: View {
     
     // MARK: - Standard Email List
     private var standardEmailList: some View {
-        Group {
-            if viewModel.isLoading && emailsForSelectedMailbox.isEmpty {
+        let query = MailboxFilter(account: viewModel.accountGeneration, mailbox: selectedMailboxId,
+                                  search: searchText, unreadOnly: filterByUnread)
+        let source = viewModel.emailsByMailbox[query.mailbox] ?? []
+        let filtered = filteredMailbox?.query == query ? filteredMailbox?.emails : nil
+        let emails = query.isActive ? (filtered ?? []) : source
+        let selection = Binding<String?>(
+            get: { selectedEmail?.id },
+            set: { id in
+                if selectedEmail?.id != id {
+                    selectedEmail = emails.first { $0.id == id }
+                }
+            }
+        )
+        return Group {
+            if emails.isEmpty && (viewModel.isLoading || (query.isActive && filtered == nil)) {
                 VStack(spacing: 16) {
                     ProgressView()
                         .scaleEffect(1.2)
@@ -445,22 +440,23 @@ struct MailContainerView: View {
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if emailsForSelectedMailbox.isEmpty {
+            } else if emails.isEmpty {
                 Text("Nessuna email")
                     .font(.headline)
                     .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(selection: $selectedEmail) {
-                    ForEach(emailsForSelectedMailbox, id: \.id) { email in
+                List(selection: selection) {
+                    ForEach(emails) { email in
                         UnifiedEmailRow(
                             email: email,
                             style: .standard,
                             isSelected: selectedEmail?.id == email.id,
                             isSentByUser: UnifiedEmailRow.checkIsSentByUser(email: email),
+                            downloadsPreview: false,
                             onSelect: { selectedEmail = email }
                         )
-                            .tag(email)
+                            .tag(email.id)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
                     }
@@ -470,136 +466,79 @@ struct MailContainerView: View {
                 .background(Color(.textBackgroundColor))
             }
         }
+        .task(id: MailboxFilterRequest(query: query, revision: viewModel.mailboxRevision)) {
+            guard query.isActive else {
+                filteredMailbox = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) {
+                source.filter { email in
+                    !Task.isCancelled &&
+                    (!query.unreadOnly || !email.isRead) &&
+                    (query.search.isEmpty || email.subject.localizedCaseInsensitiveContains(query.search) ||
+                     email.sender.displayName.localizedCaseInsensitiveContains(query.search))
+                }
+            }
+            let filtered = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            filteredMailbox = (query, filtered)
+        }
     }
+
+    private struct MailboxFilter: Equatable, Sendable {
+        let account: UUID
+        let mailbox: String
+        let search: String
+        let unreadOnly: Bool
+
+        var isActive: Bool { unreadOnly || !search.isEmpty }
+    }
+
+    private struct MailboxFilterRequest: Equatable {
+        let query: MailboxFilter
+        let revision: UUID
+    }
+
+    @State private var filteredMailbox: (query: MailboxFilter, emails: [Email])?
     
     // MARK: - Computed Properties
     @State private var cachedFilteredThreads: [SinistroEmailThread] = []
-    @State private var hasComputedFilter = false
     @State private var filterTask: Task<Void, Never>?
     @State private var isRegenerating = false
     
     private var filteredPrincipaleThreads: [SinistroEmailThread] {
-        // Ritorna sempre la cache (aggiornata via onChange)
-        // NON accedere mai a displayedThreads direttamente qui - causa loop se la view non è visibile
-        // Usa solo la cache che viene aggiornata tramite updateFilteredThreads()
-        guard hasComputedFilter else {
-            // Se non abbiamo ancora filtrato, ritorna array vuoto
-            // La cache verrà popolata quando la view appare (onAppear -> updateFilteredThreads)
-            return []
-        }
-        
-        // Protezione finale: rimuovi eventuali duplicati rimasti per evitare errori SwiftUI
-        // Crea una copia locale per evitare accessi concorrenti
-        let threads = cachedFilteredThreads
-        var uniqueThreads: [SinistroEmailThread] = []
-        var seenIds: Set<UUID> = []
-        
-        for thread in threads {
-            let threadId = thread.wrappedId
-            if !seenIds.contains(threadId) {
-                seenIds.insert(threadId)
-                uniqueThreads.append(thread)
-            }
-        }
-        
-        return uniqueThreads
+        cachedFilteredThreads
     }
-    
-    // MARK: - Helper Methods
+
     private func updateFilteredThreads() {
+        guard selectedMailboxId == "PRINCIPALE" else { return }
         filterTask?.cancel()
-        
-        // Calcola in background per non bloccare la UI (+ debounce leggero per digitazione)
-        filterTask = Task.detached(priority: .utility) { [searchText, filterByUnread] in
-            // Debounce minimo per evitare ricalcoli continui mentre si digita
-            try? await Task.sleep(nanoseconds: 150_000_000) // 150ms
-            if Task.isCancelled { return }
-            
-            // Verifica se è precaricato prima di accedere ai thread
-            let isPreloaded = await MainActor.run { PrincipaleViewModel.shared.isPreloaded }
-            if !isPreloaded {
-                // Non ancora precaricato, non fare nulla (evita accessi sincroni pesanti)
-                return
-            }
-            
-            // Ottieni i thread in modo asincrono (solo se precaricato)
-            let threads = await MainActor.run { PrincipaleViewModel.shared.displayedThreads }
-            
-            var filtered = threads
-            
-            // Filtra per ricerca (solo su dati sinistro, non email per performance)
-            if !searchText.isEmpty {
-                let searchLower = searchText.lowercased()
-                filtered = filtered.filter { thread in
-                    // Solo controlla dati sinistro (veloce, non blocca)
-                    if let numero = thread.sinistro?.numeroSinistroCompagnia?.lowercased(),
-                       numero.contains(searchLower) {
-                        return true
+        filterTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+
+            // I thread e le pratiche appartengono al viewContext Core Data.
+            let search = searchText.lowercased()
+            var seen = Set<UUID>()
+            cachedFilteredThreads = principaleViewModel.displayedThreads.filter { thread in
+                if !search.isEmpty {
+                    let claim = thread.sinistro
+                    let fields = [claim?.numeroSinistroCompagnia, claim?.nomeContraente, claim?.riferimento]
+                    guard fields.contains(where: { $0?.lowercased().contains(search) == true }) else {
+                        return false
                     }
-                    if let nome = thread.sinistro?.nomeContraente?.lowercased(),
-                       nome.contains(searchLower) {
-                        return true
-                    }
-                    if let riferimento = thread.sinistro?.riferimento?.lowercased(),
-                       riferimento.contains(searchLower) {
-                        return true
-                    }
+                }
+                guard !filterByUnread || principaleViewModel.unreadCount(for: thread) > 0 else {
                     return false
                 }
-            }
-            
-            // Filtra per thread con email non lette
-            if filterByUnread {
-                // Verifica se il thread ha almeno un'email non letta
-                filtered = await MainActor.run {
-                    filtered.filter { thread in
-                        PrincipaleViewModel.shared.unreadCount(for: thread) > 0
-                    }
-                }
-            }
-            
-            // Rimuovi duplicati prima di ordinare
-            var uniqueFiltered: [SinistroEmailThread] = []
-            var seenIds: Set<UUID> = []
-            for thread in filtered {
-                let threadId = thread.wrappedId
-                if !seenIds.contains(threadId) {
-                    seenIds.insert(threadId)
-                    uniqueFiltered.append(thread)
-                }
-            }
-            
-            // Ordina per data più recente prima (mantiene ordine anche dopo filtro)
-            let sorted = uniqueFiltered.sorted { thread1, thread2 in
-                thread1.dataUltimaModifica > thread2.dataUltimaModifica
-            }
-            
-            // Aggiorna cache sul main thread (operazione veloce)
-            await MainActor.run {
-                self.cachedFilteredThreads = sorted
-                self.hasComputedFilter = true
-            }
+                return seen.insert(thread.wrappedId).inserted
+            }.sorted { $0.dataUltimaModifica > $1.dataUltimaModifica }
         }
     }
-    
-    private var emailsForSelectedMailbox: [Email] {
-        guard let emails = viewModel.emailsByMailbox[selectedMailboxId] else {
-            return []
-        }
-        
-        var filteredEmails = emails
-        
-        if filterByUnread {
-            filteredEmails = filteredEmails.filter { !$0.isRead }
-        }
-        
-        if !searchText.isEmpty {
-            filteredEmails = filteredEmails.filter { email in
-                email.subject.localizedCaseInsensitiveContains(searchText) ||
-                email.sender.displayName.localizedCaseInsensitiveContains(searchText)
-            }
-        }
-        
-        return filteredEmails
-    }
-} 
+}

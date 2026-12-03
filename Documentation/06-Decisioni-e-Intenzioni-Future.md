@@ -14,6 +14,14 @@ aggiungi una nuova voce che lo dice esplicitamente e linka quella vecchia. Vedi
 Formato consigliato per ogni voce:
 
 ```
+## 2026-12-03 — perx.it: privacy, lead e abbandono di Lovable
+
+Decisione: Lovable non è più usato, le email passano da Resend; i contatti di perx.it entrano come
+lead PerX nel CRM di admin.pynkstudio.eu. Aperti: `RESEND_API_KEY` su Vercel prima del deploy;
+cancellazione automatica secondo i tempi dichiarati; rimozione dei residui Supabase/Lovable in
+Insight Studio; eventuale newsletter vera con double opt-in e disiscrizione prima di inviare
+aggiornamenti.
+
 ## AAAA-MM-GG — Titolo breve
 Contesto: ...
 Decisione / intenzione: ...
@@ -21,6 +29,37 @@ Motivazione: ...
 ```
 
 ---
+
+## 2026-12-03 — Proattività: passaggi come controllo delle fasi, avvio automatico, chiusura automatica
+
+Decisioni del perito (risposte alla prima versione):
+- Tutto il modello passa dai manager AI centrali (`AIManager`), da valutare e ripulire perché è codice vecchio.
+  Fatto: `AIManager.esegui` (riservato, con timeout); da fare: pulizia dei difetti elencati in [[AI-Locale-e-Cloud]].
+- Le mail nuove, i sinistri nuovi e le azioni rilevanti dell'estensione avviano da soli il sistema. Una mail non
+  classificata resta com'è con un'indicazione esplicita. Mail e sinistri compaiono subito in UI e, se in lavorazione,
+  con avanzamento in tempo reale (scarico documenti, analisi documenti, analisi foto, valutazione stima). **Intenzione,
+  UI non ancora fatta.**
+- Le Questioni le possono aprire anche le classificazioni (contestazione della stima, chiarimenti del liquidatore dopo
+  la chiusura…): margine al modello, non elenco rigido. Fatto (`escalare`).
+- Chiusure senza problemi (concordata, atto firmato, IBAN confermato): automatiche. Le altre (anche quelle che finiscono
+  in «da chiudere» per un timer dei solleciti) chiedono conferma esplicita. Fatto per il caso dell'atto firmato.
+- Sinistri nuovi: sempre in automatico; l'estensione è l'unico punto d'ingresso e crea i sinistri nel DB; alla creazione
+  vanno generate le richieste nella coda unica dell'estensione (scheda SF, documenti, foto); poi la lettura locale,
+  fino a «atto da inviare»; criticità → «da rivedere»; fallimento totale → «da gestire» con substato manuale
+  (**da fare**: oggi DAL_PERITO + Questione).
+- I passaggi di Sinistri Chiari governano fasi e stati (no stima senza scarico, no atto senza stima, no chiusura senza
+  tutte le fasi) e dicono all'agente che cosa è fatto: pronto si salta, parziale si completa. Fatto lato backend;
+  l'estensione deve ancora scrivere i passaggi di chiusura e leggere `da_fare`.
+
+## 2026-12-03 — Login Salesforce/ReClaim visibili e parità con il cruscotto
+
+Richiesta del perito: l'app, come il cruscotto, mostra se Salesforce e ReClaim (quest'ultimo solo per le chiusure) sono
+connessi, perché senza login i sinistri non avanzano; se parte una chiusura e ReClaim non è connesso, il sistema avvisa
+che serve il login. Inoltre: rivedere tutti i casi e gli edge case del cruscotto e coprirli su PerX. Fatto: stato dei
+portali, attesa senza errore, notifica push, pausa/modalità della coda, censimento in [[Regia-Agenti-e-Tenant-Chiari]]
+§3.13. Intenzione: portare le righe «Manca» del censimento (pianificatore dei lavori Chrome, controllo PDF relazione,
+riapertura, fatturazione diversa, presenza degli agenti cloud su Chrome, stop della coda); mostrare lo stato dei portali
+anche in Dashboard e in PerX Lite.
 
 ## 2026-12-02 — Esito del rifiuto di una chiamata PSTN
 
@@ -1177,12 +1216,109 @@ l'atto firmato lo verifica, ne legge e controlla l'IBAN e prepara la chiusura, d
 Vincoli: i sistemi di sicurezza della Regia restano (esiti `STIMA_DA_RIVEDERE` e `CHIUSURA_DA_RIVEDERE`,
 Questioni, approvazione solo del perito, importi mai ridotti dall'agente, IBAN di terzi al perito); ogni voce
 con fonte (documento e pagina) e confidenza; dove il modello non è sicuro non decide, apre una Questione.
-Stato: lavoro avviato in una sessione dedicata; i dettagli di ciò che è stato fatto vanno nelle note di
-[[Regia-Agenti-e-Tenant-Chiari]] e in [[AI-Locale-e-Cloud]] a lavoro concluso.
+Stato (aggiornato 2026-12-03): prima versione fatta e documentata in [[Regia-Agenti-e-Tenant-Chiari]] §3.11. Decisioni
+prese durante il lavoro, da confermare: (1) la proposta di chiusura non è mai eseguita dall'agente: il perito la conferma
+(`POST /regia/pratiche/{id}/chiusura/conferma`) e solo allora l'IBAN entra come IBAN dell'atto firmato; (2) `classifica_mail`
+non sale più a L3 finché nessuno lo serve (`LIVELLI_SERVITI`), dopo i tentativi apre una Questione; (3) i lavori `chiusura`
+restano soggetti all'invariante dei gruppi collegati (niente esecuzione finché il gruppo non è approvato); (4) tre compiti
+composti (`classifica_documento`, `verifica_atto_firmato`, `bozza_perizia`) usano i passi già nominati della scala
+(`estrai_iban`, `tipo_foto`, `leggi_polizza`, `input_stima`) senza sostituirli; (5) una bozza non produce una revisione se un
+dato (massimale, franchigia, partita) non è confermato dal testo: è «parziale» con l'elenco dei dati mancanti. (6) l'IBAN
+di un atto non si affida al modello (sbaglia le cifre): si legge con una regola e il mod-97, il modello decide solo che
+documento è; (7) una firma «rilevata» è un indizio per il perito, mai una verifica di validità.
+Intenzioni: benchmark sul corpus reale (P2.5) per misurare precisione di tag, atti e bozze; foto con `MLXVisionService`;
+trigger dal sync Gmail e dagli upload (oggi polling del worker); Questioni dell'agente in Dashboard; passaggio all'estensione
+della chiusura confermata, dietro la coda unica per Chrome (§3.9.1); decidere se le categorie di voce sono configurabili
+dal Regolario.
 
 ## 2026-12-03 — Lato Mac: call log sincronizzato attivo, mock eliminati
 
 Implementato su macOS (`MacCallLogCoordinator`, `CallRealtimeStream`, `TelefonoCommunicationView`, `CommunicationDestinationResolver` senza seed, finestra in arrivo con chiusura se risponde un altro client). Aperto: `PerX per iPad` condivide la vista ma deve ancora chiamare `CallLogStore.shared.configure(...)` / `ContactSuggestionsClient.shared.configure(...)` con un adapter `CallLogHTTP` (finché non lo fa il registro iPad resta vuoto); il client SSE oggi è solo Mac.
+
+## 2026-12-03 — Landing PerX: dossier narrativo bilingue, prima versione
+
+Decisione attuata su richiesta dell’utente: la landing di `apps/perx-insight-studio` smette di
+presentare una sequenza di placeholder/screenshot pianificati e usa invece un **dossier narrativo
+esplicitamente demo** per la pratica fittizia `PX-2026-0847`. La home mostra subito il filo della
+pratica; il percorso interattivo include incarico, email, chiamata, sopralluogo CAT, documenti e
+stima. Le superfici sono spiegazioni di marketing, non cloni spacciati per l’app e non screenshot
+delle app autenticate: quindi possono restare coerenti senza dipendere da dati reali.
+
+Le route pubbliche sono ora `/it`, `/it/come-funziona`, `/en` e `/en/how-it-works`; `proxy.ts`
+seleziona la lingua del browser quando il prefisso manca (`it` come fallback). Tutto il copy,
+form, validazioni, toast, unsubscribe e email di conferma/notifica è localizzato IT/EN. Insight
+Studio usa le route native App Router e non mantiene più `react-router-dom`. Verifica locale:
+typecheck, lint e build Next riusciti. Next segnala come preesistente la deprecazione futura di
+React 18.
+
+## 2026-12-03 — Demo interattiva fenomeno elettrico lungo l'intero ciclo
+
+Richiesta dell'utente: trasformare il percorso marketing in una simulazione interattiva della
+pratica fittizia `26-123456` relativa a una pompa sommersa, con appuntamento dal portale,
+giornata CAT, analisi foto e proposta di perizia con fonti, dettaglio bignami, email dell'agenzia
+con task/analisi delle opere di pulizia del pozzo escluse (€ 600), chiamata collegata al sinistro,
+atto, solleciti e riconoscimento del messaggio dell'assicurato tramite mittente. La fascia scelta
+si riflette nel percorso CAT. Il selettore fasce è condiviso col portale; le schermate native
+sono ricostruzioni web ispirate al codice SwiftUI. I dati e le azioni sono esclusivamente demo.
+
+Distinzione di stato: alcuni passaggi sono una **visione dimostrativa** e non equivalgono a
+funzionalità end-to-end operative: abbinamento per solo indirizzo mittente, generazione automatica
+di task/brief dalla mail, solleciti e chiusura automatica devono essere verificati o completati.
+La chiusura reale rimane soggetta alla conferma del perito e la firma rilevata è un indizio,
+non una verifica di validità; vedi [[Regia-Agenti-e-Tenant-Chiari]] e [[Comunicazioni]].
+
+Aggiornamento: su richiesta dell'utente, le ricostruzioni sono state avvicinate alle viste SwiftUI
+esistenti (route CAT con mappa/fermata/sequenza, schede di perizia e popover Bignami, thread email,
+telefono e verifica importo dell'atto). Spiegazioni, ipotesi e navigazione del percorso stanno
+fuori dalla finestra ricostruita, in un'area esplicitamente marcata come demo. Il selettore
+condiviso col portale mantiene la scelta multipla: la demo mostra la prima fascia scelta nella route.
+
+## 2026-12-03 — Demo Vercel X, privacy della route e notifiche sopralluogo
+
+Contesto: l'utente ha candidato PerX all'incubatore Vercel X; il sito deve rendere immediatamente
+comprensibile e convincente il valore del prodotto. La demo mette in scena il percorso completo
+di un sinistro, con la stima e il pannello dei controlli dell'agente, dati interamente inventati e
+invio atto prima della richiesta di chiarimenti dell'agenzia.
+
+Intenzioni di prodotto espresse: l'assicurato vede solo fasce disponibili, non conteggi di CAT;
+il CAT riceve una proposta di giro anonimizzata, ottimizzata considerando traffico e finestre
+richieste; solo dopo accettazione vede i dati minimi necessari per operare. Le chiamate tra CAT e
+assicurato passano nell'app senza esporre al tecnico il numero personale; quando chiama l'assicurato
+il tecnico vede nome e numero del sopralluogo nella route. L'assicurato riceve ora prevista,
+promemoria e avvisi di ritardo.
+
+Stato: questi aspetti sono rappresentati nella demo, **non sono verificati come funzionalità
+operative**. Il route planner corrente è deterministico, non è dimostrato che ottimizzi traffico;
+privacy telefonica, notifiche e flusso end-to-end richiedono implementazione e verifica. Il
+portale operativo mostra attualmente il conteggio dei CAT e va corretto; le liste CAT di
+CAT Dispatcher sono per operatori e va verificato che non siano esposte all'assicurato. Dettagli:
+[[Portal-Web-Assicurati]] e [[CatDispatcher]].
+
+## 2026-12-03 — Demo: chiamate telefoniche, diario e chiusura
+
+Precisazioni dell'utente per il percorso marketing: l'assicurato usa normali chiamate tramite
+numero telefonico; al tecnico la chiamata arriva nell'app con nome e numero del sopralluogo,
+senza esposizione del numero personale. Mostrare il ritardo senza sovrapporre un promemoria del
+giorno precedente; includere undici controlli peritali, partita fabbricato e garanzia con relative
+condizioni, bene collegato in stima e diario dopo la chiamata. La demo rappresenta la verifica
+automatica dell'atto e la pratica pronta per chiusura a sistema. Questo è uno scenario obiettivo:
+la conferma del perito resta prevista dal flusso reale attualmente documentato nella
+[[Regia-Agenti-e-Tenant-Chiari]], che non viene modificato dalla landing.
+
+### 2026-12-03: fatturazione, frasi e ordine di migrazione
+
+- Fatturazione Chiari: 25 € flat per sinistro, 5 € per le senza seguito; override per pratica con motivo.
+- Il catalogo frasi è dello studio: intenzione di spostarlo in configurazione per tenant.
+- Coda e gestione dell'estensione (pianificatore Chrome, stop, presenza) si fanno per ultime, quando si migra il lavoro dal cruscotto all'app; altre casistiche del cruscotto per ora fuori.
+
+### 2026-12-03: OCR avanzato locale (valutazione, nulla implementato)
+
+- Valutato PaddleOCR (Apache 2.0, circa 94 mila stelle GitHub), con MinerU (licenza propria) e Docling (MIT) come alternative.
+- Approvato e fatto il primo passo (2026-12-03, `DocumentOCRService`, vedi [[AI-Locale-e-Cloud]]): prima migliorare l'OCR di sistema (`RecognizeDocumentsRequest` di macOS 26 per tabelle ed elenchi, affiancato al riconoscimento testo attuale; `it-IT` esplicito in `MediaEditorService`).
+- PaddleOCR-VL / GLM-OCR via MLX solo come eventuale secondo livello su Mac per scansioni difficili, dopo un confronto su un campione di documenti etichettato.
+- Ancora da fare: confronto su 30–50 documenti difficili etichettati, estendere le tabelle all'OCR manuale e a iPad/Lite.
+- Prova su un preventivo sintetico (M2 Max): `RecognizeDocumentsRequest` supporta l'italiano e ricostruisce la tabella (circa 0,3 s a caldo, circa 45 s al primo avvio), ma perde due celle con una cifra isolata: non sostituisce da solo il riconoscimento attuale.
+- Da verificare: che il controllo relazione, con il testo estratto da PDFKit, rilevi i campi vuoti come con `pdftotext -layout` (su 25 relazioni valide nessuna differenza).
 
 ---
 Ultimo aggiornamento: 2026-12-03

@@ -93,6 +93,19 @@ final class CompagniaSettingsService: ObservableObject {
     }
     
     // MARK: - Valori effettivi (override ?? default)
+
+    /// Per Vittoria non disponiamo di target ufficiali: sono utilizzabili solo quelli configurati.
+    func hasConfiguredTarget(_ compagnia: Compagnia, metric: String) -> Bool {
+        guard compagnia == .vittoriaAssicurazioni else { return true }
+        let configured = override(for: compagnia)
+        switch metric {
+        case "liquidato": return configured?.targetLiquidatoMedio != nil
+        case "negative": return configured?.targetNegative != nil
+        case "gestione": return configured?.targetTempoGestione != nil
+        case "concordate": return configured?.targetConcordate != nil
+        default: return false
+        }
+    }
     
     func effectiveUsaComunicaEsitoPerAtto(_ compagnia: Compagnia) -> Bool {
         override(for: compagnia)?.usaComunicaEsitoPerAtto ?? compagnia.usaComunicaEsitoPerAtto

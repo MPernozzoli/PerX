@@ -5,31 +5,22 @@ struct MailboxPickerView: View {
     let mailboxes: [DisplayableMailbox]
     var onSettingsTap: (() -> Void)?
     
-    // Namespace for the animation
-    @Namespace private var animation
-    
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(mailboxes) { mailbox in
                     Button(action: {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                            selection = mailbox.id
-                        }
+                        selection = mailbox.id
                     }) {
                         HStack(spacing: 5) {
                             Image(systemName: mailbox.iconName)
                                 .font(.system(size: 13, weight: .medium))
                                 .frame(width: 16, height: 16)
                             
-                            // Mostra il nome solo per la casella selezionata con animazione fluida
+                            // Mostra il nome solo per la casella selezionata.
                             if selection == mailbox.id {
                                 Text(mailbox.name)
                                     .font(.system(size: 12, weight: .medium))
-                                    .transition(.asymmetric(
-                                        insertion: .opacity.combined(with: .move(edge: .leading)).combined(with: .scale(scale: 0.9)),
-                                        removal: .opacity.combined(with: .move(edge: .trailing)).combined(with: .scale(scale: 0.9))
-                                    ))
                             }
                             
                             // Mostra il badge se ci sono email non lette e se l'opzione è attiva
@@ -50,7 +41,6 @@ struct MailboxPickerView: View {
                             if selection == mailbox.id {
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     .fill(Color.accentColor.opacity(0.15))
-                                    .matchedGeometryEffect(id: "selected", in: animation)
                             }
                         }
                         .contentShape(Rectangle())
@@ -101,4 +91,4 @@ struct MailboxPickerView: View {
         }
     }
     return PreviewWrapper()
-} 
+}

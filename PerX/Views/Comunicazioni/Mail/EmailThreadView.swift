@@ -94,7 +94,7 @@ struct EmailThreadView: View {
                 // Lista email
                 let emails = displayEmails
                 
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     ForEach(Array(emails.enumerated()), id: \.element.id) { index, email in
                         UnifiedEmailRow(
                             email: email,

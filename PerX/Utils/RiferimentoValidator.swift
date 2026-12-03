@@ -3,7 +3,7 @@ import Foundation
 /// Utility per validare i riferimenti sinistro
 struct RiferimentoValidator {
     
-    /// Anno dalle prime due cifre. Vale per `2500876` e per `26-602322`.
+    /// Anno dalle prime due cifre. Vale per `2500876` e per `26-123456`.
     static func extractYear(from riferimento: String) -> Int? {
         guard isValidFormat(riferimento) else { return nil }
         let yearDigits = riferimento.prefix(2).filter(\.isNumber)
@@ -11,7 +11,7 @@ struct RiferimentoValidator {
         return 2000 + year
     }
 
-    /// `2500876` oppure il riferimento Chiari `26-602322`.
+    /// `2500876` oppure il riferimento Chiari `26-123456`.
     static func isValidFormat(_ riferimento: String) -> Bool {
         if riferimento.count == 7, riferimento.allSatisfy(\.isNumber) {
             return true
@@ -22,7 +22,7 @@ struct RiferimentoValidator {
         return year.allSatisfy(\.isNumber) && serial.allSatisfy(\.isNumber)
     }
 
-    /// Riferimento in testa a un nome di cartella: `26-602322_Rossi` o `2500876 foto`.
+    /// Riferimento in testa a un nome di cartella: `26-123456_Rossi` o `2500876 foto`.
     static func reference(inFolderName name: String) -> String? {
         if isValidFormat(name) { return name }
         if let range = name.range(of: #"^\d{2}-\d{6}(?=[_\s.]|$)"#, options: .regularExpression) {
@@ -73,7 +73,7 @@ struct RiferimentoValidator {
     /// - Returns: nil se valido, messaggio di errore se non valido
     static func validate(_ riferimento: String) -> String? {
         guard RiferimentoValidator.isValidFormat(riferimento) else {
-            return "Riferimento non valido: atteso 7 cifre oppure 26-602322"
+            return "Riferimento non valido: atteso 7 cifre oppure 26-123456"
         }
         
         // 2. Estrai anno dalle prime 2 cifre

@@ -192,14 +192,15 @@ extension AITask {
         )
     }
     
-    /// Riassunto giornaliero per la dashboard (Apple Intelligence preferito).
+    /// Riassunto giornaliero per la dashboard: deve essere Apple Intelligence reale.
+    /// Il chiamante può mostrare un riepilogo deterministico se il modello non è pronto, ma non
+    /// deve attribuire un output di un altro provider ad Apple Intelligence.
     static func dailyDashboardSummary(prompt: String) -> AITask {
         AITask(
             type: .textGeneration,
             priority: .secondary,
             preferredProvider: .appleIntelligence,
-            fallbackProviders: [.localText, .cloudOpenAI],
-            allowFallback: true,
+            allowFallback: false,
             personality: .elettra,
             parameters: ["prompt": AnyCodable(prompt)]
         )

@@ -19,8 +19,12 @@ final class MacPushAPI: DevicePushAPI {
         let token: String
         let livekit_url: String
         let room_name: String
+        let is_pstn: Bool?
     }
-    private struct ActionBody: Encodable { let action_type: String }
+    private struct ActionBody: Encodable {
+        let action_type: String
+        let device_id: String? = CommunicationDeviceIdentity.current
+    }
     private struct ActionResponse: Decodable { let session_id: String? }
 
     func registerDeviceToken(
@@ -45,7 +49,7 @@ final class MacPushAPI: DevicePushAPI {
             "/api/v1/communications/sessions/\(sessionId)/livekit-token",
             body: EmptyBody()
         )
-        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name)
+        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name, isPSTN: resp.is_pstn ?? false)
     }
 
     func acknowledgeSessionAction(sessionId: String, actionType: String) async throws {

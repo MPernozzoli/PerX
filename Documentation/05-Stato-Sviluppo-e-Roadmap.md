@@ -56,8 +56,9 @@ comunicazioni e CAT dispatcher). La struttura della repo può ancora essere rior
 ## Migrazione web → Next.js App Router — dettaglio stato
 
 - Le app precedentemente basate su Vite (CatDispatcher, Bignami, Insight Studio) sono state
-  portate a Next.js App Router, mantenendo temporaneamente `react-router-dom` come client
-  boundary interno per preservare percorsi e comportamento.
+  portate a Next.js App Router. **Insight Studio** ha completato la conversione il 2026-12-03:
+  route native localizzate `/it` e `/en`, `proxy.ts` per il redirect della lingua e nessun
+  `react-router-dom` nel bundle dell'app.
 - **Prossimo passo pianificato**: convertire gradualmente le rotte in App Router nativo e spostare
   nel gateway (`apps/portal-web`) i portali operativi che devono essere serviti dal singolo
   progetto Vercel `perx` (vedi [[04-Infrastruttura-e-Deploy]]).
@@ -127,6 +128,28 @@ Vedi [[Login-Unificato-SSO]] per il piano completo (5 fasi). Ad oggi:
   worker e la misura su una settimana di chiusure contro la coda locale. Il ponte HTTP di delega
   agente a una pratica dispone di un adattatore MCP locale limitato e non sostituisce il flusso
   di approvazione né il previsto MCP remoto.
+
+### Proattività locale con Apple Intelligence (2026-12-03, prima versione)
+- Fatto, con test: pianificatore backend (`/regia/pianifica`), compiti `classifica_documento`, `verifica_atto_firmato`,
+  `bozza_perizia`, esclusioni peritali (`/regia/esclusioni`), proposta di chiusura confermabile solo dal perito, lavori
+  e lettura locale sul Mac. Test: backend 222 e 61 test Swift (eseguiti con un harness SwiftPM fuori repo; il target `PerXTests` compila in Xcode, ma `xcodebuild test` non è stato eseguito: l'host si blocca in questo ambiente).
+- Provato su una pratica reale in locale (nessun dato nel repo): l'atto firmato viene letto per intero (IBAN con regola
+  e mod-97, intestatario, importo, firma a mano rilevata; una copia senza firma no); la bozza legge beni, massimale,
+  partita e righe, ma resta parziale perché la franchigia sta in una tabella delle condizioni generali che il modello
+  non ha letto: un valore sbagliato viene scartato, non usato (comportamento voluto).
+- Da fare: benchmark sul corpus (P2.5), foto con `MLXVisionService`, firma su scansioni reali, trigger da Gmail/upload,
+  Questioni in Dashboard, PostgreSQL e test «due motori» sull'hash economico. Dettaglio → [[Regia-Agenti-e-Tenant-Chiari]] §3.11.
+- Passaggi, avvio automatico e chiusura automatica (2026-12-03, §3.12): backend con gate delle fasi, scarico richiesto alla
+  creazione del sinistro, trigger da Gmail, chiusura automatica del caso pulito, escalation scelta dal modello; il worker
+  passa da `AIManager.esegui`. Backend 242 test passati, build macOS verde. **Manca**: UI (avanzamento in tempo reale,
+  «non classificata»), esecutore `scarica_sinistro` nell'estensione, passaggi di chiusura scritti dall'estensione.
+- OCR documenti (2026-12-03): il lettore della Regia ricostruisce le tabelle con l'OCR di macOS 26; build e 72 test
+  dell'app superati, da misurare su documenti reali.
+- Relazione, frasi, testi di stima e fatturazione (2026-12-03, §3.14): controllo del testo della relazione, catalogo frasi,
+  testi/avvisi di stima e fatturazione 25 €/5 € con override; backend, test e UI Mac in Sala regia (fatturato/override, controllo relazione). Coda ed estensione restano per ultime.
+- Sessioni dei portali e coda (2026-12-03, §3.13): backend e sezione «Portali» in Sala regia (Mac); una chiusura senza
+  ReClaim aspetta e avvisa il perito con una push. Censimento di parità con il cruscotto nella stessa sezione. Backend
+  253 test passati, build macOS verde. Non provato con l'estensione reale né con APNs reale.
 
 ## Apple Intelligence nell'app — dettaglio stato
 
@@ -227,4 +250,4 @@ Vedi [[06-Decisioni-e-Intenzioni-Future]] (2026-09-06) per contesto e motivazion
   `apps/portal-web`.
 
 ---
-Ultimo aggiornamento: 2026-12-02 (revisione Apple Intelligence nell'app)
+Ultimo aggiornamento: 2026-12-03 (landing PerX localizzata e routing App Router nativo)

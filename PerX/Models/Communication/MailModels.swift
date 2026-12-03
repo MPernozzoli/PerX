@@ -1,6 +1,6 @@
 import Foundation
 
-struct Email: Identifiable, Hashable, Codable {
+struct Email: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var isRead: Bool
     var isDownloaded: Bool?
@@ -88,20 +88,20 @@ struct Email: Identifiable, Hashable, Codable {
     }
 }
 
-struct EmailAttachment: Identifiable, Hashable, Codable {
+struct EmailAttachment: Identifiable, Hashable, Codable, Sendable {
     var id: String { attachmentId }
     let attachmentId: String
     let filename: String
     let size: Int // in bytes
 }
 
-enum EmailAssociationStatus: String, Codable {
+enum EmailAssociationStatus: String, Codable, Sendable {
     case associated
     case maybe
     case unassociated
 }
 
-struct Contact: Identifiable, Hashable, Codable {
+struct Contact: Identifiable, Hashable, Codable, Sendable {
     var id: String { email }
     let name: String?
     let email: String
@@ -109,4 +109,4 @@ struct Contact: Identifiable, Hashable, Codable {
     var displayName: String {
         name ?? email
     }
-} 
+}

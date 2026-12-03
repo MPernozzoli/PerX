@@ -1,6 +1,6 @@
 ---
 tags: [perx, piattaforma, ios, macos]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # PerX — App principale (macOS / iPad)
@@ -30,6 +30,7 @@ logica di base con `PerXCore/` (~17 file, moduli riutilizzabili).
 | `Tasks/` | `TaskManager`, `ScheduleManager`, `TaskGenerationService`, `TaskSyncQueue` — vedi [[Sistema-Task]] |
 | `AI/` | `AIManager`, `CloudAIService`, `ClaudeAIService`, `LocalModelService` — vedi [[AI-Locale-e-Cloud]] |
 | `LocalAgent/` | Client dell'app verso il servizio XPC `PerX Local Agent` — vedi [[AI-Locale-e-Cloud]] |
+| `Regia/` | `RegiaWorker` (lease dei lavori, token agente, pianificatore ogni ≥120 s) e `Regia/Proattivita/`: lettura locale dei file (`RegiaLettore`: testo PDF, OCR di `MediaEditorService`, etichette Vision, indizio di firma), compiti `classifica_documento`, `verifica_atto_firmato`, `bozza_perizia` e prove sul testo (`RegiaProve`). Usa `AppleAIService`, `StimaEngine` e le API della Regia — vedi [[Regia-Agenti-e-Tenant-Chiari]] §3.11 |
 | `Claims/` | Logica sinistri lato client — vedi [[Gestione-Sinistri]]; `Claims/Stima/` contiene il motore di stima deterministico, unica fonte degli importi della perizia — vedi [[Motore-di-Stima]] |
 | `Chat/`, `mail/`, `whatsapp/` | Client delle comunicazioni — vedi [[Comunicazioni]] |
 | `Videoperizia/` | Client della videoperizia — vedi [[Videoperizia]] |
@@ -38,6 +39,10 @@ logica di base con `PerXCore/` (~17 file, moduli riutilizzabili).
 | `Cache/`, `Core/`, `Errors/`, `Files/`, `Import/`, `Knowledge/`, `News/`, `Notifications/`,
   `Settings/`, `Team/`, `Triggers/`, `Windows/`, `Atti/`, `Consuntivo/`, `API/`, `Dashboard/`,
   `excel/` | Servizi di supporto per le rispettive aree funzionali |
+
+`AnyCodable` (in `Shared/`) ora rappresenta anche il JSON `null`; gli esiti dei lavori della Regia sono dizionari di tipi Swift nativi
+e non passano da `JSONSerialization` + `AnyCodable` (un `NSNumber` 0/1 verrebbe scambiato per `Bool`). `BackendAPIClient.get`/`download`
+accettano un `bearerToken` per il token agente del worker.
 
 `HubConfigService` gestisce URL base e tenant slug (switch locale/cloud) e l’unico health
 check verso `/health`, ogni 5 minuti. `HubModeService` non fa un secondo polling: legge

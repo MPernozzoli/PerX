@@ -135,7 +135,7 @@ enum BackendStatoMapping {
     /// Variante senza substati per call site che non li hanno disponibili.
     /// I client moderni dovrebbero preferire la forma con `substati:`.
     static func statoSinistro(forCloudSlug slug: String) -> StatoManager.StatoSinistro? {
-        switch slug {
+        switch slug.lowercased() {
         case "istruzione":                   return .istruzione
         case "primo_contatto":               return .primoContatto
         case "secondo_contatto":             return .secondoContatto
@@ -169,6 +169,20 @@ enum BackendStatoMapping {
         case "revocata":                     return .revocata
         case "richiesta_autorizzazione":    return .richiestaAutorizzazione
         case "supervisione_non_concordata": return .supervisioneNonConcordata
+        // Codici Chiari presenti nei primi import: il mirror li converte per
+        // consentire filtri e KPI anche prima della successiva re-importazione.
+        case "attesa_sopralluogo":         return .sopralluogoFissato
+        case "da_lavorare":                return .daGestireTradizionale
+        case "in_lavorazione":             return .inGestione
+        case "da_contattare":              return .inAttesaDaTerzi
+        case "in_attesa_doc":              return .inAttesaDocumentale
+        case "dal_perito", "stima_da_rivedere", "chiusura_da_rivedere":
+            return .daRevisionare
+        case "atto_pronto":                return .attoDaInviare
+        case "da_chiudere", "in_chiusura":
+            return .daChiudereASistema
+        case "chiuso":                     return .chiusa
+        case "revocato":                   return .revocata
         default:                              return nil
         }
     }

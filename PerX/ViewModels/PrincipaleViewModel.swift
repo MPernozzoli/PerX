@@ -422,11 +422,10 @@ class PrincipaleViewModel: ObservableObject {
         }
         
         // Ordina allThreads per data della mail più recente (più recenti in alto)
-        let sortedThreads = uniqueThreads.sorted { thread1, thread2 in
-            let date1 = self.latestEmail(for: thread1)?.date ?? Date.distantPast
-            let date2 = self.latestEmail(for: thread2)?.date ?? Date.distantPast
-            return date1 > date2
-        }
+        let sortedThreads = uniqueThreads
+            .map { (thread: $0, date: latestEmail(for: $0)?.date ?? .distantPast) }
+            .sorted { $0.date > $1.date }
+            .map(\.thread)
         allThreads = sortedThreads
         
         let currentCount = max(displayedThreads.count, initialLoadCount)
@@ -712,87 +711,22 @@ class PrincipaleViewModel: ObservableObject {
     
     // MARK: - Helper per le viste (ottimizzati)
     func unreadCount(for thread: SinistroEmailThread) -> Int {
-        // Ottimizzazione: conta direttamente senza caricare tutte le email
-        let messageIdSet = Set(thread.messageIds)
-        var unread = 0
-        var checkedIds = Set<String>()
-        let emailRepository = EmailRepository.shared
-        
-        // Conta in tutte le caselle usando EmailRepository
-        let stats = emailRepository.getStats()
-        for mailboxId in stats.emailsPerMailbox.keys {
-            let emails = emailRepository.getEmails(forMailbox: mailboxId)
-            for email in emails {
-                if messageIdSet.contains(email.id) && !checkedIds.contains(email.id) {
-                    checkedIds.insert(email.id)
-                    if !email.isRead {
-                        unread += 1
-                    }
-                }
-            }
+        let repository = EmailRepository.shared
+        return Set(thread.messageIds).reduce(into: 0) { count, id in
+            if repository.getEmail(byId: id)?.isRead == false { count += 1 }
         }
-        
-        return unread
     }
-    
+
     func latestEmail(for thread: SinistroEmailThread) -> Email? {
-        // Ottimizzazione: trova solo l'email più recente senza caricare tutte
-        let messageIdSet = Set(thread.messageIds)
-        var latest: Email? = nil
-        var latestDate = Date.distantPast
-        var checkedIds = Set<String>()
-        let emailRepository = EmailRepository.shared
-        
-        // Cerca in tutte le caselle usando EmailRepository (solo quello già in memoria)
-        let stats = emailRepository.getStats()
-        for mailboxId in stats.emailsPerMailbox.keys {
-            let emails = emailRepository.getEmails(forMailbox: mailboxId)
-            for email in emails {
-                if messageIdSet.contains(email.id) && !checkedIds.contains(email.id) {
-                    checkedIds.insert(email.id)
-                    let emailDate = email.date
-                    if emailDate > latestDate {
-                        latestDate = emailDate
-                        latest = email
-                    }
-                }
-            }
-        }
-        
-        return latest
+        let repository = EmailRepository.shared
+        return thread.messageIds.lazy.compactMap { repository.getEmail(byId: $0) }
+            .max { $0.date < $1.date }
     }
-    
+
     func emails(for thread: SinistroEmailThread) -> [Email] {
-        // Ottimizzazione: crea un set di messageIds per ricerca più veloce
-        let messageIdSet = Set(thread.messageIds)
-        let threadCustomizationService = ThreadCustomizationService.shared
-        
-        // Cerca tutte le email in tutte le caselle (INBOX, SENT, ecc.) usando EmailRepository
-        var foundEmails: [Email] = []
-        var foundIds = Set<String>()
-        let emailRepository = EmailRepository.shared
-        
-        // Cerca in tutte le caselle
-        let stats = emailRepository.getStats()
-        for mailboxId in stats.emailsPerMailbox.keys {
-            let emails = emailRepository.getEmails(forMailbox: mailboxId)
-            for email in emails {
-                if messageIdSet.contains(email.id) && !foundIds.contains(email.id) {
-                    // Filtra email escluse (a meno che non siano già nel thread)
-                    if !threadCustomizationService.isEmailExcluded(emailId: email.id) || thread.messageIds.contains(email.id) {
-                        foundEmails.append(email)
-                        foundIds.insert(email.id)
-                    }
-                }
-            }
-        }
-        
-        // Se alcune email non sono ancora caricate, verranno scaricate on-demand
-        
-        // Ordina per data (più recenti in alto)
-        return foundEmails.sorted { (a: Email, b: Email) in
-            (a.date ?? Date.distantPast) > (b.date ?? Date.distantPast)
-        }
+        let repository = EmailRepository.shared
+        return Set(thread.messageIds).compactMap { repository.getEmail(byId: $0) }
+            .sorted { $0.date > $1.date }
     }
     
     // MARK: - Thread per Oggetto

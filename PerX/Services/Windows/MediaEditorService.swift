@@ -222,6 +222,7 @@ class MediaEditorService {
         }
         
         request.recognitionLevel = .accurate
+        request.recognitionLanguages = DocumentOCRService.lingue
         request.usesLanguageCorrection = true
         
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -318,6 +319,7 @@ class MediaEditorService {
         }
         
         request.recognitionLevel = .accurate
+        request.recognitionLanguages = DocumentOCRService.lingue
         request.usesLanguageCorrection = true
         
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])

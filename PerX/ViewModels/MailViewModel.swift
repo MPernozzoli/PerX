@@ -20,13 +20,11 @@ class MailViewModel: ObservableObject {
     // Repository centralizzato per gestione email con deduplicazione
     private let emailRepository = EmailRepository.shared
     
-    // Computed property per backward compatibility - legge da EmailRepository
+    // Legge anche da EmailRepository per compatibilità con i flussi legacy.
     @Published var emailsByMailbox: [String: [Email]] = [:] {
-        didSet {
-            // Sincronizza con EmailRepository quando viene modificato esternamente
-            // (per backward compatibility durante la migrazione)
-        }
+        didSet { mailboxRevision = UUID() }
     }
+    private(set) var mailboxRevision = UUID()
     
     @Published var displayableMailboxes: [DisplayableMailbox] = []
     
@@ -141,7 +139,6 @@ class MailViewModel: ObservableObject {
         clearVisibleMail()
         monitoredUser = userEmail
         isMonitoringActive = true
-        accountGeneration = UUID()
         displayableMailboxes = [
             DisplayableMailbox(id: "INBOX", name: "Posta in arrivo", iconName: "tray.fill", isVisible: true, unreadCount: 0, showUnreadCount: true),
             DisplayableMailbox(id: "SENT", name: "Posta inviata", iconName: "paperplane.fill", isVisible: true, unreadCount: 0, showUnreadCount: true)
@@ -161,6 +158,9 @@ class MailViewModel: ObservableObject {
     }
 
     private func clearVisibleMail() {
+        accountGeneration = UUID()
+        for request in fullEmailInFlight.values { request.cancel() }
+        fullEmailInFlight.removeAll()
         emailRepository.clear()
         emailsByMailbox = [:]
         HubEmailService.shared.discard()
@@ -1216,24 +1216,40 @@ class MailViewModel: ObservableObject {
     // I percorsi Gmail legacy restano non usati nella V1 Resend-only.
 
     // --- Funzione per caricare il corpo di una specifica email ---
-    private var fullEmailInFlight: Set<String> = []
+    private var fullEmailInFlight: [String: Task<Void, Never>] = [:]
 
     func fetchFullEmail(for emailId: String) async {
-        if fullEmailInFlight.contains(emailId) { return }
+        guard !Task.isCancelled else { return }
+        if let request = fullEmailInFlight[emailId] {
+            await request.value
+            return
+        }
         if let existing = emailInLists(emailId), let body = existing.body, !body.isEmpty { return }
         if let cached = emailRepository.getEmail(byId: emailId), let body = cached.body, !body.isEmpty { return }
-        fullEmailInFlight.insert(emailId)
-        defer { fullEmailInFlight.remove(emailId) }
+        let account = accountGeneration
+        let request = Task {
+            await loadFullEmail(emailId, account: account)
+        }
+        fullEmailInFlight[emailId] = request
+        await request.value
+        if account == accountGeneration {
+            fullEmailInFlight.removeValue(forKey: emailId)
+        }
+    }
+
+    private func loadFullEmail(_ emailId: String, account: UUID) async {
         do {
             let detail = try await emailAdapter.getEmailDetail(id: emailId)
+            guard !Task.isCancelled, account == accountGeneration else { return }
             let body = (detail.bodyHtml?.isEmpty == false ? detail.bodyHtml : detail.bodyText)
             let current = emailInLists(emailId)
+            let recipients = current?.recipients ?? []
             let email = Email(
                 id: detail.id,
                 isRead: current?.isRead ?? true,
                 isDownloaded: true,
                 sender: current?.sender ?? Contact(name: detail.senderName, email: detail.senderEmail),
-                recipients: current?.recipients ?? detail.recipients.map { Contact(name: nil, email: $0) },
+                recipients: recipients.isEmpty ? detail.recipients.map { Contact(name: nil, email: $0) } : recipients,
                 cc: current?.cc,
                 subject: detail.subject,
                 date: detail.date,

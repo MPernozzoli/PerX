@@ -36,7 +36,16 @@ final class HubAPIAdapterClient {
         self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()
         encoder.dateEncodingStrategy = .iso8601
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = formatter.date(from: value) { return date }
+            formatter.formatOptions = [.withInternetDateTime]
+            if let date = formatter.date(from: value) { return date }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO 8601 date")
+        }
     }
 
     var isCloudConfigured: Bool {
@@ -294,7 +303,12 @@ final class HubAPIAdapterClient {
     @discardableResult
     func loginToCloud(forceRefresh: Bool = false) async throws -> String {
         if let session = BackendAPIClient.shared.currentAccessToken(), !session.isEmpty {
-            return session
+            if !forceRefresh { return session }
+            guard await GoogleAuthService.shared.refreshBackendSession(baseURL: cloudBaseURL),
+                  let refreshedToken = BackendAPIClient.shared.currentAccessToken() else {
+                throw HubClientError.unauthorized
+            }
+            return refreshedToken
         }
         if !forceRefresh, let token = loadFromKeychain(forKey: "cloud_api_access_token"), !token.isEmpty {
             return token

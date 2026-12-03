@@ -3,10 +3,6 @@ import CoreData
 
 struct DashboardView: View {
     @Environment(\.managedObjectContext) private var viewContext
-    @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \Sinistro.riferimento, ascending: true)],
-        animation: .default)
-    private var sinistri: FetchedResults<Sinistro>
     @StateObject private var appState = AppState.shared
     @StateObject private var taskManager = TaskManager.shared
     @StateObject private var summaryService = DashboardSummaryService.shared
@@ -19,11 +15,13 @@ struct DashboardView: View {
     @State private var aiSummaryText: String?
     @State private var aiSummaryLoading = false
     @State private var aiSummaryRequested = false
+    @State private var aiSummaryUsedFallback = false
     @State private var showingCalendarDetail = false
     @State private var taskPerOggi: [ScheduledTask] = []
     @State private var sinistriInGestione: Int = 0
     @State private var assegnazioniRecenti: Int = 0
     @State private var numbersReady = false
+    @State private var refreshGeneration = 0
     @ObservedObject private var activity = UIActivity.shared
 
     private var currentUserEmail: String? { CurrentUserService.shared.currentEmail }
@@ -31,19 +29,10 @@ struct DashboardView: View {
     private func refreshSummaryCounters() async {
         let reference = summaryService.referenceDateForAssignments()
         let counts = await summaryService.loadCounts(email: currentUserEmail, assignmentsSince: reference)
+        guard !Task.isCancelled else { return }
         sinistriInGestione = counts.gestione
         assegnazioniRecenti = counts.assegnazioni
         numbersReady = true
-    }
-
-    private func refreshTaskPerOggi() {
-        // Eseguito fuori dal body per evitare "Publishing changes from within view updates"
-        // (distributeTasksInSchedule muta taskManager.tasks).
-        taskPerOggi = summaryService.taskPerOggi()
-    }
-
-    private func applyClaimScope() {
-        sinistri.nsPredicate = AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail)
     }
 
     var body: some View {
@@ -66,26 +55,20 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
         .onDisappear { summaryService.markDashboardClosed() }
-        .onAppear { applyClaimScope() }
         .onReceive(NotificationCenter.default.publisher(for: .accountClaimScopeChanged)) { _ in
-            applyClaimScope()
-            Task { await refreshSummaryCounters() }
+            refreshGeneration += 1
         }
         .onReceive(taskManager.$updateCounter.dropFirst()) { _ in
-            Task { @MainActor in
-                await Task.yield()
-                refreshTaskPerOggi()
-                await refreshSummaryCounters()
-            }
+            refreshGeneration += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .taskCreated)) { _ in
-            Task { @MainActor in refreshTaskPerOggi() }
+            refreshGeneration += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailReceived)) { _ in
             Task { await taskManager.regenerateBaseTasks(triggeredByEmail: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .workScheduleChanged)) { _ in
-            Task { await ScheduleManager.shared.reorganizeAllTasksBasedOnSchedule() }
+            refreshGeneration += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .revocationCompleted)) { notification in
             guard let info = notification.userInfo,
@@ -95,21 +78,23 @@ struct DashboardView: View {
             let event = RevocationEvent(id: UUID(), sinistroIDs: ids, title: title, subtitle: "Da mail: \(subject)", emailSubject: subject, emailId: info["emailId"] as? String)
             revocationEvents.insert(event, at: 0)
         }
-        .onAppear {
-            Task { @MainActor in
-                await Task.yield()
-                await refreshSummaryCounters()
-                refreshTaskPerOggi()
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                requestAISummaryIfNeeded()
-            }
+        .task(id: refreshGeneration) {
+            await refreshSummaryCounters()
+            guard !Task.isCancelled else { return }
+            let schedule = await summaryService.taskPerOggi()
+            guard !Task.isCancelled else { return }
+            taskPerOggi = schedule
+            guard !aiSummaryRequested else { return }
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            requestAISummaryIfNeeded()
         }
         .sheet(isPresented: $showingCreateManualTask) {
             CreateTaskView(email: nil, whatsAppChat: nil, whatsAppMessage: nil)
                 .environment(\.managedObjectContext, viewContext)
         }
         .sheet(item: $selectedEvent) { event in
-            RevocationEventDetailView(event: event, sinistri: sinistri)
+            RevocationEventDetailView(event: event)
         }
         .sheet(isPresented: $showingCalendarDetail) {
             NavigationStack {
@@ -191,10 +176,17 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             } else if let text = aiSummaryText {
-                Text(text)
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(text)
+                        .font(.subheadline)
+                    if aiSummaryUsedFallback {
+                        Label("Riepilogo automatico: Apple Intelligence non ha risposto.", systemImage: "info.circle")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
             } else {
                 Text("Apri il riquadro per vedere un riepilogo della giornata generato dall’assistente.")
                     .font(.subheadline)
@@ -255,8 +247,17 @@ struct DashboardView: View {
             Task { @MainActor in
                 aiSummaryLoading = false
                 switch result {
-                case .success(let text): aiSummaryText = text
-                case .failure: aiSummaryText = nil
+                case .success(let text):
+                    aiSummaryText = text
+                    aiSummaryUsedFallback = false
+                case .failure:
+                    aiSummaryText = summaryService.fallbackDailyMessage(
+                        sinistriInGestione: sinistriInGestione,
+                        assegnazioniRecenti: assegnazioniRecenti,
+                        taskTitles: taskTitles,
+                        studioNewsTitles: newsTitles
+                    )
+                    aiSummaryUsedFallback = true
                 }
             }
         }
@@ -399,14 +400,16 @@ struct DashboardView: View {
     private func refreshTasks() {
         isRefreshing = true
         lastRefreshTime = Date()
+        aiSummaryRequested = false
+        aiSummaryText = nil
+        aiSummaryUsedFallback = false
         Task { @MainActor in
             await taskManager.validateAndCleanupExistingTasks()
             await taskManager.cleanupExpiredTasks()
             await taskManager.regenerateBaseTasks()
             await taskManager.ensureBaseTasksAreScheduled()
             ScheduleManager.shared.reorganizeAllTasksBasedOnSchedule(userInitiated: true)
-            await refreshSummaryCounters()
-            refreshTaskPerOggi()
+            refreshGeneration += 1
             isRefreshing = false
         }
     }
@@ -522,11 +525,23 @@ private struct RevocationEvent: Identifiable, Equatable {
     let emailId: String?
 }
 
+@MainActor
 private struct RevocationEventDetailView: View {
     let event: RevocationEvent
-    let sinistri: FetchedResults<Sinistro>
+    @FetchRequest private var sinistri: FetchedResults<Sinistro>
     @StateObject private var appState = AppState.shared
     @Environment(\.dismiss) private var dismiss
+
+    init(event: RevocationEvent) {
+        self.event = event
+        _sinistri = FetchRequest(
+            sortDescriptors: [NSSortDescriptor(keyPath: \Sinistro.riferimento, ascending: true)],
+            predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
+                AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail),
+                NSPredicate(format: "riferimento IN %@", event.sinistroIDs)
+            ])
+        )
+    }
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

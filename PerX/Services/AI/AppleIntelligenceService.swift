@@ -16,56 +16,17 @@ class AppleIntelligenceService {
     
     // MARK: - Analisi Email
     
-    /// Genera un riassunto intelligente di un'email
+    /// Genera un riassunto tramite il modello Foundation Models disponibile sul dispositivo.
+    /// Le euristiche di questa classe restano dedicate a estrazioni deterministiche, non devono
+    /// più essere presentate come una risposta di Apple Intelligence.
     func summarizeEmail(subject: String, body: String, maxSentences: Int = 3) async -> String? {
-        let fullText = "\(subject)\n\n\(body)"
-        
-        // Per testi molto lunghi, aumenta il numero di frasi
-        let textLength = fullText.count
-        let adjustedMaxSentences: Int
-        if textLength > 5000 {
-            adjustedMaxSentences = min(maxSentences * 2, 8)
-        } else if textLength > 2000 {
-            adjustedMaxSentences = min(maxSentences + 2, 6)
-        } else {
-            adjustedMaxSentences = maxSentences
-        }
-        
-        // Estrae le frasi chiave usando Natural Language
-        let sentences = extractKeySentences(from: fullText, maxSentences: adjustedMaxSentences)
-        
-        if sentences.isEmpty {
-            return nil
-        }
-        
-        return sentences.joined(separator: ". ") + "."
+        await AppleAIService.shared.summarizeEmail(subject: subject, body: body)
     }
     
     /// Genera un riassunto intelligente di un'email ignorando firme e note di servizio
     func summarizeEmailBodyIgnoringSignature(subject: String, body: String, maxSentences: Int = 3) async -> String? {
-        // Pulisce il corpo dell'email rimuovendo firme e note di servizio
         let cleanedBody = cleanEmailBody(body)
-        let fullText = "\(subject)\n\n\(cleanedBody)"
-        
-        // Per testi molto lunghi (thread), aumenta il numero di frasi
-        let textLength = fullText.count
-        let adjustedMaxSentences: Int
-        if textLength > 5000 {
-            adjustedMaxSentences = min(maxSentences * 2, 8)
-        } else if textLength > 2000 {
-            adjustedMaxSentences = min(maxSentences + 2, 6)
-        } else {
-            adjustedMaxSentences = maxSentences
-        }
-        
-        // Estrae le frasi chiave usando Natural Language
-        let sentences = extractKeySentences(from: fullText, maxSentences: adjustedMaxSentences)
-        
-        if sentences.isEmpty {
-            return nil
-        }
-        
-        return sentences.joined(separator: ". ") + "."
+        return await AppleAIService.shared.summarizeEmail(subject: subject, body: cleanedBody)
     }
     
     /// Pulisce il corpo dell'email rimuovendo firme, note di servizio e informazioni privacy
@@ -587,35 +548,7 @@ class AppleIntelligenceService {
     
     /// Migliora il testo di un'email usando Apple Intelligence
     func improveEmailText(subject: String, body: String) async -> String? {
-        // Per ora usa un miglioramento semplice basato su Natural Language
-        // In futuro può essere integrato con modelli più avanzati
-        
-        let fullText = "\(subject)\n\n\(body)"
-        
-        // Estrae frasi chiave e le migliora
-        let sentences = extractKeySentences(from: fullText, maxSentences: 10)
-        
-        // Rimuove ripetizioni e migliora la struttura
-        var improvedSentences: [String] = []
-        var seenWords = Set<String>()
-        
-        for sentence in sentences {
-            let words = sentence.lowercased().components(separatedBy: .whitespaces)
-            let uniqueWords = Set(words)
-            
-            // Evita frasi troppo simili
-            let similarity = uniqueWords.intersection(seenWords).count
-            if similarity < uniqueWords.count / 2 {
-                improvedSentences.append(sentence)
-                seenWords.formUnion(uniqueWords)
-            }
-        }
-        
-        if improvedSentences.isEmpty {
-            return body
-        }
-        
-        return improvedSentences.joined(separator: " ")
+        await AppleAIService.shared.improveText(subject: subject, body: body)
     }
     
     // MARK: - Integrazione con AIManager

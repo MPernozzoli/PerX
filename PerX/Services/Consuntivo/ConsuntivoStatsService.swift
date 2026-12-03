@@ -7,6 +7,17 @@ class ConsuntivoStatsService {
     static let shared = ConsuntivoStatsService()
     
     private init() {}
+
+    /// Le statistiche devono rispettare esattamente la stessa coppia
+    /// utente+tenant della lista sinistri, non solo l'assegnatario locale.
+    private func scopedPredicate(_ base: NSPredicate, userEmail: String?) -> NSPredicate {
+        let email = userEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? GoogleAuthService.shared.userEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NSCompoundPredicate(andPredicateWithSubpredicates: [
+            base,
+            AccountClaimScope.predicate(for: email),
+        ])
+    }
     
     // MARK: - Monthly Stats
     
@@ -15,16 +26,11 @@ class ConsuntivoStatsService {
         let startOfMonth = calendar.startOfMonth(for: month)
         let endOfMonth = calendar.endOfMonth(for: month)
         
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, StatoManager.StatoSinistro.chiusa.descrizione]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@", startOfMonth as NSDate, endOfMonth as NSDate, StatoManager.StatoSinistro.chiusa.descrizione),
+            userEmail: userEmail
+        )
         
         return (try? context.fetch(request)) ?? []
     }
@@ -34,16 +40,11 @@ class ConsuntivoStatsService {
         let startOfMonth = calendar.startOfMonth(for: month)
         let endOfMonth = calendar.endOfMonth(for: month)
         
-        var predicateFormat = "dataInvioAtto >= %@ AND dataInvioAtto <= %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataInvioAtto >= %@ AND dataInvioAtto <= %@", startOfMonth as NSDate, endOfMonth as NSDate),
+            userEmail: userEmail
+        )
         
         return (try? context.fetch(request)) ?? []
     }
@@ -54,16 +55,11 @@ class ConsuntivoStatsService {
         let endOfMonth = calendar.endOfMonth(for: month)
         let statoAtto = StatoManager.StatoSinistro.attoRicevutoSottoscritto.descrizione
         
-        var predicateFormat = "(dataRitornoAtto >= %@ AND dataRitornoAtto <= %@) OR (stato == %@ AND dataInvioAtto >= %@ AND dataInvioAtto <= %@)"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, statoAtto, startOfMonth as NSDate, endOfMonth as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat = "(\(predicateFormat)) AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "(dataRitornoAtto >= %@ AND dataRitornoAtto <= %@) OR (stato == %@ AND dataInvioAtto >= %@ AND dataInvioAtto <= %@)", startOfMonth as NSDate, endOfMonth as NSDate, statoAtto, startOfMonth as NSDate, endOfMonth as NSDate),
+            userEmail: userEmail
+        )
         
         return (try? context.fetch(request)) ?? []
     }
@@ -78,16 +74,11 @@ class ConsuntivoStatsService {
         endOfMonthComponents.second = 59
         let endOfMonth = calendar.date(from: endOfMonthComponents) ?? calendar.endOfMonth(for: month)
         
-        var predicateFormat = "dataAssegnazione != nil AND dataAssegnazione >= %@ AND dataAssegnazione <= %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataAssegnazione != nil AND dataAssegnazione >= %@ AND dataAssegnazione <= %@", startOfMonth as NSDate, endOfMonth as NSDate),
+            userEmail: userEmail
+        )
         
         let allAssigned = (try? context.fetch(request)) ?? []
         
@@ -117,16 +108,11 @@ class ConsuntivoStatsService {
         let endOfMonth = calendar.endOfMonth(for: month)
         let statoRevocata = StatoManager.StatoSinistro.revocata.descrizione
         
-        var predicateFormat = "stato == %@ AND dataRevoca >= %@ AND dataRevoca <= %@"
-        var predicateArgs: [Any] = [statoRevocata, startOfMonth as NSDate, endOfMonth as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "stato == %@ AND dataRevoca >= %@ AND dataRevoca <= %@", statoRevocata, startOfMonth as NSDate, endOfMonth as NSDate),
+            userEmail: userEmail
+        )
         
         let allRevoked = (try? context.fetch(request)) ?? []
         
@@ -153,16 +139,11 @@ class ConsuntivoStatsService {
         let startOfYear = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
         let endOfYear = calendar.date(from: DateComponents(year: year, month: 12, day: 31, hour: 23, minute: 59, second: 59)) ?? Date()
         
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfYear as NSDate, endOfYear as NSDate, StatoManager.StatoSinistro.chiusa.descrizione]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@", startOfYear as NSDate, endOfYear as NSDate, StatoManager.StatoSinistro.chiusa.descrizione),
+            userEmail: userEmail
+        )
         
         return (try? context.fetch(request)) ?? []
     }
@@ -172,16 +153,11 @@ class ConsuntivoStatsService {
         let startOfYear = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
         let endOfYear = calendar.date(from: DateComponents(year: year, month: 12, day: 31, hour: 23, minute: 59, second: 59)) ?? Date()
         
-        var predicateFormat = "dataInvioAtto >= %@ AND dataInvioAtto <= %@"
-        var predicateArgs: [Any] = [startOfYear as NSDate, endOfYear as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataInvioAtto >= %@ AND dataInvioAtto <= %@", startOfYear as NSDate, endOfYear as NSDate),
+            userEmail: userEmail
+        )
         
         return (try? context.fetch(request)) ?? []
     }
@@ -191,16 +167,11 @@ class ConsuntivoStatsService {
         let startOfYear = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
         let endOfYear = calendar.date(from: DateComponents(year: year, month: 12, day: 31, hour: 23, minute: 59, second: 59)) ?? Date()
         
-        var predicateFormat = "dataAssegnazione >= %@ AND dataAssegnazione <= %@"
-        var predicateArgs: [Any] = [startOfYear as NSDate, endOfYear as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "dataAssegnazione >= %@ AND dataAssegnazione <= %@", startOfYear as NSDate, endOfYear as NSDate),
+            userEmail: userEmail
+        )
         
         let allAssigned = (try? context.fetch(request)) ?? []
         
@@ -226,16 +197,11 @@ class ConsuntivoStatsService {
         let endOfYear = calendar.date(from: DateComponents(year: year, month: 12, day: 31, hour: 23, minute: 59, second: 59)) ?? Date()
         let statoRevocata = StatoManager.StatoSinistro.revocata.descrizione
         
-        var predicateFormat = "stato == %@ AND dataRevoca >= %@ AND dataRevoca <= %@"
-        var predicateArgs: [Any] = [statoRevocata, startOfYear as NSDate, endOfYear as NSDate]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = scopedPredicate(
+            NSPredicate(format: "stato == %@ AND dataRevoca >= %@ AND dataRevoca <= %@", statoRevocata, startOfYear as NSDate, endOfYear as NSDate),
+            userEmail: userEmail
+        )
         
         let allRevoked = (try? context.fetch(request)) ?? []
         
@@ -529,15 +495,11 @@ class ConsuntivoStatsService {
             let startOfMonth = calendar.startOfMonth(for: date)
             let endOfMonth = calendar.endOfMonth(for: date)
             
-            var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-            var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, statoChiusa]
-            if let email = userEmail?.lowercased(), !email.isEmpty {
-                predicateFormat += " AND assignedToUserEmail ==[c] %@"
-                predicateArgs.append(email)
-            }
-            
             let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-            request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+            request.predicate = scopedPredicate(
+                NSPredicate(format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@", startOfMonth as NSDate, endOfMonth as NSDate, statoChiusa),
+                userEmail: userEmail
+            )
             guard let claims = try? context.fetch(request) else { return nil }
             
             let inPLClaims = claims.filter { $0.isInPL }

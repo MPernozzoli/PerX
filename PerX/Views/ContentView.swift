@@ -6,18 +6,16 @@ struct ContentView: View {
     @ObservedObject private var activity = UIActivity.shared
     @ObservedObject private var workSchedule = WorkScheduleManager.shared
     @State private var selection: String? = "dashboard"
-    @State private var displayed: String? = "dashboard"
-    @State private var isSidebarVisible = true
     @State private var studio = TenantMailSettingsService.shared.settings.studioAccess
     @Environment(\.managedObjectContext) private var viewContext
     
     var body: some View {
-        HStack(spacing: 0) {
-            if isSidebarVisible {
-                sidebar
-                    .frame(width: 220)
-                Divider()
-            }
+        // NavigationView conserva il comportamento nativo macOS della sidebar senza
+        // mantenere montate le sezioni che non sono state selezionate.
+        // NavigationSplitView non è usato: in questa app causava EXC_BAD_ACCESS all'avvio.
+        NavigationView {
+            sidebar
+                .frame(minWidth: 200)
             selectedPage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
@@ -35,9 +33,9 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button(action: toggleSidebar) {
-                    Image(systemName: isSidebarVisible ? "sidebar.leading" : "sidebar.trailing")
+                    Image(systemName: "sidebar.leading")
                 }
-                .help(isSidebarVisible ? "Nascondi sidebar" : "Mostra sidebar")
+                .help("Mostra o nascondi la sidebar")
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
@@ -45,13 +43,6 @@ struct ContentView: View {
             guard let newValue else { return }
             if appState.selectedView != newValue {
                 appState.selectedView = newValue
-            }
-            guard displayed != newValue else { return }
-            displayed = nil
-            Task { @MainActor in
-                await Task.yield()
-                guard selection == newValue else { return }
-                displayed = newValue
             }
         }
         .onChange(of: appState.selectedView) { newView in
@@ -152,25 +143,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var selectedPage: some View {
-        switch displayed {
-        case nil:
-            VStack(alignment: .leading, spacing: 14) {
-                GearCaption(text: "Apro la sezione")
-                SkeletonBlock(height: 28)
-                SkeletonCard()
-                SkeletonBlock()
-                SkeletonBlock()
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        default:
-            mountedPage
-        }
-    }
-
-    @ViewBuilder
-    private var mountedPage: some View {
-        switch displayed {
+        switch selection {
         case "sala-regia":
             SalaRegiaView()
         case "sinistri":
@@ -198,7 +171,7 @@ struct ContentView: View {
     }
     
     private func toggleSidebar() {
-        isSidebarVisible.toggle()
+        NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
     }
     
     private var isCartellaTabActive: Bool {

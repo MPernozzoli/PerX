@@ -36,6 +36,9 @@ struct WhatsAppDetailView: View {
     @State private var isSending = false
     @State private var emptySendShake: Int = 0
     @State private var screenshotFeedback: String? = nil
+    @State private var isGeneratingConversationSummary = false
+    @State private var conversationSummaryMessage = ""
+    @State private var showingConversationSummary = false
     
     private let templateService = WhatsAppMessageTemplateService.shared
     @StateObject private var fileTagManager = FileTagManager.shared
@@ -138,6 +141,11 @@ struct WhatsAppDetailView: View {
                 whatsAppChat: chat,
                 whatsAppMessage: viewModel.selectedChatMessages.last
             )
+        }
+        .alert("Riepilogo conversazione", isPresented: $showingConversationSummary) {
+            Button("Chiudi", role: .cancel) {}
+        } message: {
+            Text(conversationSummaryMessage)
         }
     }
     
@@ -904,6 +912,44 @@ struct WhatsAppDetailView: View {
         
         isMessageFieldFocused = true
     }
+
+    private func summarizeConversation() {
+        guard !isGeneratingConversationSummary else { return }
+
+        let messages = viewModel.selectedChatMessages
+            .filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.timestamp < $1.timestamp }
+            .suffix(80)
+
+        guard !messages.isEmpty else {
+            conversationSummaryMessage = "Non ci sono messaggi testuali da riassumere."
+            showingConversationSummary = true
+            return
+        }
+
+        let conversation = messages.map { message in
+            let author = message.isFromMe ? "Studio" : "Contatto"
+            return "[\(message.timestamp.formatted(date: .abbreviated, time: .shortened))] \(author): \(message.body)"
+        }.joined(separator: "\n")
+
+        isGeneratingConversationSummary = true
+        Task {
+            let summary = await AppleAIService.shared.summarizeConversation(
+                title: "Conversazione WhatsApp",
+                messages: conversation
+            )
+
+            isGeneratingConversationSummary = false
+            if let summary, !summary.isEmpty {
+                conversationSummaryMessage = summary
+            } else {
+                conversationSummaryMessage = AppleAIService.shared.availabilityStatus.isAvailable
+                    ? "Apple Intelligence non ha prodotto un riepilogo. Riprova tra poco."
+                    : AppleAIService.shared.availabilityStatus.message
+            }
+            showingConversationSummary = true
+        }
+    }
     
     private var canSend: Bool {
         !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedMediaURL != nil
@@ -972,12 +1018,17 @@ struct WhatsAppDetailView: View {
             
             // Pulsante Riassumi (Apple Intelligence)
             Button {
-                // TODO: Riassumi conversazione con Apple Intelligence
+                summarizeConversation()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 12))
-                    Text("Riassumi")
+                    if isGeneratingConversationSummary {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12))
+                    }
+                    Text(isGeneratingConversationSummary ? "Genero…" : "Riassumi")
                         .font(.caption)
                 }
                 .foregroundColor(.purple)
@@ -987,6 +1038,7 @@ struct WhatsAppDetailView: View {
                 .cornerRadius(12)
             }
             .buttonStyle(.plain)
+            .disabled(isGeneratingConversationSummary)
             .help("Riassumi la conversazione con Apple Intelligence")
             
             // Pulsante Apri Sinistro

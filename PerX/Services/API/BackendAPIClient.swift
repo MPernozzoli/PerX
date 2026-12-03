@@ -80,8 +80,8 @@ final class BackendAPIClient {
         SecItemDelete(query as CFDictionary)
     }
 
-    func get<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = []) async throws -> T {
-        var request = try makeRequest(path: path, method: "GET", queryItems: queryItems)
+    func get<T: Decodable>(_ path: String, queryItems: [URLQueryItem] = [], bearerToken: String? = nil) async throws -> T {
+        var request = try makeRequest(path: path, method: "GET", queryItems: queryItems, bearerToken: bearerToken)
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
         return try decoder.decode(T.self, from: data)
@@ -117,8 +117,8 @@ final class BackendAPIClient {
         try validate(response: response, data: data)
     }
 
-    func download(_ path: String, queryItems: [URLQueryItem] = []) async throws -> Data {
-        let request = try makeRequest(path: path, method: "GET", queryItems: queryItems)
+    func download(_ path: String, queryItems: [URLQueryItem] = [], bearerToken: String? = nil) async throws -> Data {
+        let request = try makeRequest(path: path, method: "GET", queryItems: queryItems, bearerToken: bearerToken)
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
         return data

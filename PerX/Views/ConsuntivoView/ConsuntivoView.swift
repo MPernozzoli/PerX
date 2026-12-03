@@ -49,6 +49,13 @@ struct ConsuntivoView: View {
     private var currentUserEmail: String? {
         AppState.shared.googleAuthService.userEmail?.lowercased()
     }
+
+    private func accountScoped(_ predicate: NSPredicate) -> NSPredicate {
+        NSCompoundPredicate(andPredicateWithSubpredicates: [
+            predicate,
+            AccountClaimScope.predicate(for: currentUserEmail),
+        ])
+    }
     
     var body: some View {
         VStack(spacing: 0) {
@@ -418,16 +425,11 @@ struct ConsuntivoView: View {
     }
     
     private var monthlyCurrentAttoInviato: [Sinistro] {
-        var predicateFormat = "stato == %@"
-        var predicateArgs: [Any] = [StatoManager.StatoSinistro.attoInviato.descrizione]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "stato == %@",
+            StatoManager.StatoSinistro.attoInviato.descrizione
+        ))
         
         return (try? viewContext.fetch(request)) ?? []
     }
@@ -462,16 +464,13 @@ struct ConsuntivoView: View {
         let startOfMonth = calendar.startOfMonth(for: previousMonth)
         let endOfMonth = calendar.endOfMonth(for: previousMonth)
         
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, StatoManager.StatoSinistro.chiusa.descrizione]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@",
+            startOfMonth as NSDate,
+            endOfMonth as NSDate,
+            StatoManager.StatoSinistro.chiusa.descrizione
+        ))
         
         return (try? viewContext.fetch(request)) ?? []
     }
@@ -485,16 +484,12 @@ struct ConsuntivoView: View {
         let startOfMonth = calendar.startOfMonth(for: previousMonth)
         let endOfMonth = calendar.endOfMonth(for: previousMonth)
         
-        var predicateFormat = "dataInvioAtto >= %@ AND dataInvioAtto <= %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "dataInvioAtto >= %@ AND dataInvioAtto <= %@",
+            startOfMonth as NSDate,
+            endOfMonth as NSDate
+        ))
         
         return (try? viewContext.fetch(request)) ?? []
     }
@@ -520,16 +515,13 @@ struct ConsuntivoView: View {
         let endOfPrevMonth = calendar.endOfMonth(for: previousMonth)
         
         // Fetch dei sinistri chiusi nel mese precedente
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfPrevMonth as NSDate, endOfPrevMonth as NSDate, StatoManager.StatoSinistro.chiusa.descrizione]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@",
+            startOfPrevMonth as NSDate,
+            endOfPrevMonth as NSDate,
+            StatoManager.StatoSinistro.chiusa.descrizione
+        ))
         
         let previousClosures = (try? viewContext.fetch(request))?.count ?? 0
         
@@ -812,16 +804,13 @@ struct ConsuntivoView: View {
         let startOfMonth = calendar.startOfMonth(for: prevYear)
         let endOfMonth = calendar.endOfMonth(for: prevYear)
         
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, StatoManager.StatoSinistro.chiusa.descrizione]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@",
+            startOfMonth as NSDate,
+            endOfMonth as NSDate,
+            StatoManager.StatoSinistro.chiusa.descrizione
+        ))
         return (try? viewContext.fetch(request)) ?? []
     }
     
@@ -876,16 +865,13 @@ struct ConsuntivoView: View {
             let startOfMonth = calendar.startOfMonth(for: date)
             let endOfMonth = calendar.endOfMonth(for: date)
             
-            var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-            var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonth as NSDate, "Chiuso"]
-            
-            if let userEmail = currentUserEmail, !userEmail.isEmpty {
-                predicateFormat += " AND assignedToUserEmail ==[c] %@"
-                predicateArgs.append(userEmail)
-            }
-            
             let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-            request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+            request.predicate = accountScoped(NSPredicate(
+                format: "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@",
+                startOfMonth as NSDate,
+                endOfMonth as NSDate,
+                StatoManager.StatoSinistro.chiusa.descrizione
+            ))
             
             guard let claims = try? viewContext.fetch(request) else { return nil }
             
@@ -925,16 +911,15 @@ struct ConsuntivoView: View {
         let endDate = Date()
         guard let startDate = calendar.date(byAdding: .month, value: -12, to: endDate) else { return 0 }
         
-        var predicateFormat = "(dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@) OR (dataRitornoAtto >= %@ AND dataRitornoAtto <= %@)"
-        var predicateArgs: [Any] = [startDate as NSDate, endDate as NSDate, "Chiuso", startDate as NSDate, endDate as NSDate]
-        
-        if let userEmail = currentUserEmail, !userEmail.isEmpty {
-            predicateFormat = "(\(predicateFormat)) AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
+        request.predicate = accountScoped(NSPredicate(
+            format: "(dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@) OR (dataRitornoAtto >= %@ AND dataRitornoAtto <= %@)",
+            startDate as NSDate,
+            endDate as NSDate,
+            StatoManager.StatoSinistro.chiusa.descrizione,
+            startDate as NSDate,
+            endDate as NSDate
+        ))
         
         guard let claims = try? viewContext.fetch(request) else { return 0 }
         let totalWorkingDays = workSchedule.countWorkingDaysInPeriod(from: startDate, to: endDate)
@@ -3281,6 +3266,7 @@ struct LiquidationDetailsView: View {
     
     /// Calcola il colore per la media liquidato in base al target
     private func getAverageColor(_ stat: LiquidationStats, isInPL: Bool) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "liquidato") else { return .secondary }
         let value = isInPL ? stat.averageUnder10kInPL : stat.averageUnder10kAll
         let target = getTarget(for: stat.company).liquidato
         
@@ -3300,6 +3286,7 @@ struct LiquidationDetailsView: View {
     
     /// Calcola il colore per la percentuale di negative in base al target
     private func getNegativeColor(_ stat: LiquidationStats) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "negative") else { return .secondary }
         let value = stat.negativePercentage
         let target = getTarget(for: stat.company).negative
         
@@ -3492,6 +3479,7 @@ struct CompanyLiquidationCard: View {
     }
     
     private func getAverageColor(_ stat: LiquidationStats, isInPL: Bool) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "liquidato") else { return .secondary }
         let target = CompagniaSettingsService.shared.effectiveTargetLiquidatoMedio(Compagnia.from(nomeCompagnia: stat.company))
         let value = isInPL ? stat.averageUnder10kInPL : stat.averageUnder10kAll
         
@@ -3505,6 +3493,7 @@ struct CompanyLiquidationCard: View {
     }
     
     private func getNegativeColor(_ stat: LiquidationStats) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "negative") else { return .secondary }
         let value = stat.negativePercentage
         let target = CompagniaSettingsService.shared.effectiveTargetNegative(Compagnia.from(nomeCompagnia: stat.company))
         
@@ -3522,6 +3511,7 @@ struct CompanyLiquidationCard: View {
     }
     
     private func getGestioneColor(_ stat: LiquidationStats) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "gestione") else { return .secondary }
         let value = stat.averageGestioneDays
         let target = CompagniaSettingsService.shared.effectiveTargetTempoGestione(Compagnia.from(nomeCompagnia: stat.company))
         
@@ -3540,6 +3530,7 @@ struct CompanyLiquidationCard: View {
     }
     
     private func getConcordateColor(_ stat: LiquidationStats) -> Color {
+        guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: stat.company), metric: "concordate") else { return .secondary }
         let value = stat.concordatePercentage
         let compagnia = Compagnia.from(nomeCompagnia: stat.company)
         let target: Double
@@ -3623,6 +3614,10 @@ struct CompactStatView: View {
     
     private var variationColor: Color {
         guard let variation = variation, let prev = previousValue else { return .secondary }
+        if let company = company {
+            let metric = label.contains("Concordate") ? "concordate" : label.contains("Negativi") ? "negative" : (label.contains("Tempo") || isDays) ? "gestione" : "liquidato"
+            guard CompagniaSettingsService.shared.hasConfiguredTarget(Compagnia.from(nomeCompagnia: company), metric: metric) else { return .secondary }
+        }
         
         // Ottieni target e range se disponibili
         let (effectiveTarget, effectiveMin, effectiveMax): (Double?, Double?, Double?)

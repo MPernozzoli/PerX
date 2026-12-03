@@ -89,8 +89,8 @@ final class DashboardSummaryService: ObservableObject {
     }
     
     /// Task programmate per oggi (prioritarie, da ScheduleManager).
-    func taskPerOggi() -> [ScheduledTask] {
-        ScheduleManager.shared.distributeTasksInSchedule(for: Date())
+    func taskPerOggi() async -> [ScheduledTask] {
+        await ScheduleManager.shared.previewTasks(for: Date())
     }
     
     /// Oggi è un giorno lavorativo?
@@ -120,5 +120,39 @@ final class DashboardSummaryService: ObservableObject {
         if !isWorkingDay { return .nonWorkingDay }
         if isPastWorkingHours { return .pastWorkingHours }
         return .normal
+    }
+
+    /// Riepilogo locale e deterministico da mostrare solo se il modello generativo non può
+    /// rispondere. Mantiene utile la dashboard senza attribuire un testo euristico all'IA.
+    func fallbackDailyMessage(
+        sinistriInGestione: Int,
+        assegnazioniRecenti: Int,
+        taskTitles: [String],
+        studioNewsTitles: [String]
+    ) -> String {
+        var sentences: [String] = []
+
+        if taskTitles.isEmpty {
+            sentences.append("Oggi non hai task programmate.")
+        } else if taskTitles.count == 1, let title = taskTitles.first {
+            sentences.append("Per oggi è prevista una task: \(title).")
+        } else {
+            let preview = taskTitles.prefix(2).joined(separator: "; ")
+            sentences.append("Per oggi sono previste \(taskTitles.count) task, tra cui \(preview).")
+        }
+
+        let claimsText = sinistriInGestione == 1
+            ? "Hai 1 sinistro in gestione"
+            : "Hai \(sinistriInGestione) sinistri in gestione"
+        let assignmentsText = assegnazioniRecenti == 1
+            ? "1 nuova assegnazione dall'ultimo accesso"
+            : "\(assegnazioniRecenti) nuove assegnazioni dall'ultimo accesso"
+        sentences.append("\(claimsText) e \(assignmentsText).")
+
+        if let news = studioNewsTitles.first, !news.isEmpty {
+            sentences.append("Novità dello studio: \(news).")
+        }
+
+        return sentences.joined(separator: " ")
     }
 }

@@ -140,15 +140,12 @@ final class AccountClaimSync {
         in context: NSManagedObjectContext
     ) {
         let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-        request.predicate = NSPredicate(format: "riferimento == %@", riferimento)
-        let existing = (try? context.fetch(request)) ?? []
-        let owned = existing.first {
-            ($0.ownerEmail ?? "").lowercased() == ownerEmail
-                || ($0.assignedToUserEmail ?? "").lowercased() == ownerEmail
-        }
-        if owned == nil && !existing.isEmpty {
-            return
-        }
+        request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "riferimento == %@", riferimento),
+            AccountClaimScope.predicate(for: ownerEmail),
+        ])
+        request.fetchLimit = 1
+        let owned = (try? context.fetch(request))?.first
         let sinistro = owned ?? Sinistro(context: context)
         sinistro.riferimento = riferimento
         sinistro.ownerEmail = ownerEmail
@@ -157,6 +154,10 @@ final class AccountClaimSync {
         sinistro.nomeAssicurato = item.nomeAssicurato
         sinistro.numeroSinistroCompagnia = item.numeroSinistro
         sinistro.nomeCompagnia = item.compagnia
+        if (sinistro.gruppo ?? "").isEmpty {
+            let gruppo = GruppoAssicurativo.from(nomeGruppo: item.compagnia)
+            if gruppo != .unknown { sinistro.gruppo = gruppo.rawValue }
+        }
         sinistro.agenzia = item.agenzia
         sinistro.numeroPolizza = item.numeroPolizza
         sinistro.stato = BackendStatoMapping.statoSinistro(
@@ -166,6 +167,24 @@ final class AccountClaimSync {
         sinistro.substate = item.substati.first?.tag
         if let data = item.dataSinistro {
             sinistro.dataSinistro = data
+        }
+        if let data = item.dataIncarico {
+            sinistro.dataIncarico = data
+        }
+        if let data = item.dataAssegnazione {
+            sinistro.dataAssegnazione = data
+        }
+        if let data = item.dataInvioAtto {
+            sinistro.dataInvioAtto = data
+        }
+        if let data = item.dataRitornoAtto {
+            sinistro.dataRitornoAtto = data
+        }
+        if let data = item.dataRevoca {
+            sinistro.dataRevoca = data
+        }
+        if let data = item.closedAt {
+            sinistro.dataChiusura = data
         }
         if let richiesta = item.richiesta {
             sinistro.richiesta = NSDecimalNumber(value: richiesta)
@@ -208,7 +227,10 @@ final class AccountClaimSync {
         }
         for (riferimento, lines) in grouped {
             let request = NSFetchRequest<Sinistro>(entityName: "Sinistro")
-            request.predicate = NSPredicate(format: "riferimento == %@", riferimento)
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                NSPredicate(format: "riferimento == %@", riferimento),
+                AccountClaimScope.predicate(for: ownerEmail),
+            ])
             request.fetchLimit = 1
             guard let sinistro = (try? context.fetch(request))?.first else { continue }
             let owner = (sinistro.ownerEmail ?? "").lowercased()
@@ -265,6 +287,12 @@ private struct TenantClaimRow: Decodable {
     let nomeAssicurato: String?
     let numeroPolizza: String?
     let dataSinistro: Date?
+    let dataIncarico: Date?
+    let dataAssegnazione: Date?
+    let dataInvioAtto: Date?
+    let dataRitornoAtto: Date?
+    let dataRevoca: Date?
+    let closedAt: Date?
     let richiesta: Double?
     let liquidato: Double?
     let dannoAccertato: Double?
@@ -279,6 +307,12 @@ private struct TenantClaimRow: Decodable {
         case nomeAssicurato = "nome_assicurato"
         case numeroPolizza = "numero_polizza"
         case dataSinistro = "data_sinistro"
+        case dataIncarico = "data_incarico"
+        case dataAssegnazione = "data_assegnazione"
+        case dataInvioAtto = "data_invio_atto"
+        case dataRitornoAtto = "data_ritorno_atto"
+        case dataRevoca = "data_revoca"
+        case closedAt = "closed_at"
         case richiesta
         case liquidato
         case dannoAccertato = "danno_accertato"
@@ -298,11 +332,13 @@ private struct TenantClaimRow: Decodable {
         liquidato = Self.amount(container, .liquidato)
         dannoAccertato = Self.amount(container, .dannoAccertato)
         substati = (try? container.decodeIfPresent([CloudSubstato].self, forKey: .statoSubstati)) ?? []
-        if let raw = try? container.decodeIfPresent(String.self, forKey: .dataSinistro) {
-            dataSinistro = Self.parseDate(raw)
-        } else {
-            dataSinistro = nil
-        }
+        dataSinistro = Self.date(container, .dataSinistro)
+        dataIncarico = Self.date(container, .dataIncarico)
+        dataAssegnazione = Self.date(container, .dataAssegnazione)
+        dataInvioAtto = Self.date(container, .dataInvioAtto)
+        dataRitornoAtto = Self.date(container, .dataRitornoAtto)
+        dataRevoca = Self.date(container, .dataRevoca)
+        closedAt = Self.date(container, .closedAt)
     }
 
     private static func amount(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Double? {
@@ -311,6 +347,13 @@ private struct TenantClaimRow: Decodable {
         }
         if let raw = try? container.decodeIfPresent(String.self, forKey: key) {
             return Double(raw)
+        }
+        return nil
+    }
+
+    private static func date(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Date? {
+        if let raw = try? container.decodeIfPresent(String.self, forKey: key) {
+            return parseDate(raw)
         }
         return nil
     }

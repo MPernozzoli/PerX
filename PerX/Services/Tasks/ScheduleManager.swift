@@ -62,9 +62,72 @@ class ScheduleManager: ObservableObject {
 
     /// Distribuisce task in base agli orari lavorativi
     func distributeTasksInSchedule(for date: Date) -> [ScheduledTask] {
+        let hours = workScheduleManager.getWorkingHours(for: date).map { (start: $0.start, end: $0.end) }
+        guard !hours.isEmpty else { return [] }
+        let tasks = prioritizedTasks(for: date)
+        return scheduledTasks(from: Self.placeTasks(entries(from: tasks), in: hours, on: date), tasks: tasks)
+    }
+
+    private struct ScheduleEntry: Sendable {
+        let index: Int
+        let id: UUID
+        let deadline: Date?
+        let duration: TimeInterval
+    }
+
+    private struct Placement: Sendable {
+        let entry: ScheduleEntry
+        let start: Date
+        let end: Date
+    }
+
+    private func prioritizedTasks(for date: Date) -> [DailyTask] {
+        var tasks = taskManager.getTasksForDate(date)
+        for index in tasks.indices where tasks[index].hasExpired {
+            if !tasks[index].isExpired {
+                tasks[index].priority = min(1.0, tasks[index].priority * 2.0)
+            }
+            tasks[index].isExpired = true
+        }
+        tasks.sort {
+            if $0.isExpired != $1.isExpired { return $0.isExpired }
+            return $0.priority > $1.priority
+        }
+        return tasks
+    }
+
+    private func entries(from tasks: [DailyTask]) -> [ScheduleEntry] {
+        tasks.enumerated().map {
+            ScheduleEntry(index: $0.offset, id: $0.element.id, deadline: $0.element.deadline, duration: $0.element.estimatedDuration)
+        }
+    }
+
+    func previewTasks(for date: Date) async -> [ScheduledTask] {
+        let hours = workScheduleManager.getWorkingHours(for: date).map { (start: $0.start, end: $0.end) }
+        guard !hours.isEmpty, !Task.isCancelled else { return [] }
+        let tasks = prioritizedTasks(for: date)
+        let entries = entries(from: tasks)
+        let worker = Task.detached(priority: .userInitiated) {
+            Self.placeTasks(entries, in: hours, on: date)
+        }
+        let placements = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        return scheduledTasks(from: placements, tasks: tasks)
+    }
+
+    private func scheduledTasks(from placements: [Placement], tasks: [DailyTask]) -> [ScheduledTask] {
+        placements.map {
+            ScheduledTask(task: tasks[$0.entry.index], scheduledStartTime: $0.start, scheduledEndTime: $0.end)
+        }
+    }
+
+    private nonisolated static func placeTasks(
+        _ availableTasks: [ScheduleEntry], in rawWorkingHours: [(start: Date, end: Date)], on date: Date
+    ) -> [Placement] {
         let calendar = Calendar.current
-        let rawWorkingHours = workScheduleManager.getWorkingHours(for: date)
-        guard !rawWorkingHours.isEmpty else { return [] }
 
         // Helper per combinare data e ora
         func combineDateTime(targetDate: Date, time: Date) -> Date {
@@ -82,36 +145,13 @@ class ScheduleManager: ObservableObject {
              end: combineDateTime(targetDate: date, time: hours.end))
         }
 
-        // Usa getTasksForDate per ottenere tutte le task per questa data (include anche quelle senza scheduledDate)
-        var availableTasks = taskManager.getTasksForDate(date)
-
-        // Aggiorna flag scadute e priorità (aggiorna nell'array originale)
-        for task in availableTasks {
-            if task.hasExpired {
-                if let index = taskManager.tasks.firstIndex(where: { $0.id == task.id }) {
-                    taskManager.tasks[index].isExpired = true
-                    taskManager.tasks[index].priority = min(1.0, taskManager.tasks[index].priority * 2.0)
-                }
-            }
-        }
-
-        // Ricarica per avere le priorità aggiornate
-        availableTasks = taskManager.getTasksForDate(date)
-
-        // Ordina per priorità (scadute prima, poi per priorità)
-        availableTasks.sort { task1, task2 in
-            if task1.isExpired != task2.isExpired {
-                return task1.isExpired
-            }
-            return task1.priority > task2.priority
-        }
-
         // Distribuisci task negli slot temporali
-        var scheduledTasks: [ScheduledTask] = []
+        var scheduledTasks: [Placement] = []
         var currentTimeIndex = 0
         var currentSlotStart = workingHours.first?.start ?? date
 
         for task in availableTasks {
+            guard !Task.isCancelled else { return [] }
             // Task con scadenza specifica: schedulale rispettando orari lavorativi
             if let deadline = task.deadline {
                 let deadlineDay = calendar.startOfDay(for: deadline)
@@ -124,34 +164,26 @@ class ScheduleManager: ObservableObject {
                     for slot in workingHours {
                         if deadline >= slot.start && deadline <= slot.end {
                             // Il deadline è dentro questo slot
-                            let startTime = max(slot.start, deadline.addingTimeInterval(-task.estimatedDuration))
+                            let startTime = max(slot.start, deadline.addingTimeInterval(-task.duration))
                             // Se la durata non ci sta prima del deadline, inizia dall'inizio dello slot
                             let actualStart = startTime < slot.start ? slot.start : startTime
-                            let actualEnd = actualStart.addingTimeInterval(task.estimatedDuration)
+                            let actualEnd = actualStart.addingTimeInterval(task.duration)
                             
                             // Se non ci sta nello slot, sposta al giorno precedente o all'inizio
                             if actualEnd > slot.end {
                                 // Cerca il primo slot disponibile del giorno
                                 if let firstSlot = workingHours.first {
                                     let fallbackStart = firstSlot.start
-                                    let fallbackEnd = fallbackStart.addingTimeInterval(task.estimatedDuration)
+                                    let fallbackEnd = fallbackStart.addingTimeInterval(task.duration)
                                     if fallbackEnd <= firstSlot.end {
-                                        let scheduledTask = ScheduledTask(
-                                            task: task,
-                                            scheduledStartTime: fallbackStart,
-                                            scheduledEndTime: fallbackEnd
-                                        )
+                                        let scheduledTask = Placement(entry: task, start: fallbackStart, end: fallbackEnd)
                                         scheduledTasks.append(scheduledTask)
                                         foundSlot = true
                                         break
                                     }
                                 }
                             } else {
-                                let scheduledTask = ScheduledTask(
-                                    task: task,
-                                    scheduledStartTime: actualStart,
-                                    scheduledEndTime: actualEnd
-                                )
+                                let scheduledTask = Placement(entry: task, start: actualStart, end: actualEnd)
                                 scheduledTasks.append(scheduledTask)
                                 foundSlot = true
                                 break
@@ -162,13 +194,9 @@ class ScheduleManager: ObservableObject {
                     // Se non trovato, programma all'inizio del primo slot disponibile
                     if !foundSlot, let firstSlot = workingHours.first {
                         let startTime = firstSlot.start
-                        let endTime = startTime.addingTimeInterval(task.estimatedDuration)
+                        let endTime = startTime.addingTimeInterval(task.duration)
                         if endTime <= firstSlot.end {
-                            let scheduledTask = ScheduledTask(
-                                task: task,
-                                scheduledStartTime: startTime,
-                                scheduledEndTime: endTime
-                            )
+                            let scheduledTask = Placement(entry: task, start: startTime, end: endTime)
                             scheduledTasks.append(scheduledTask)
                             continue
                         }
@@ -177,13 +205,9 @@ class ScheduleManager: ObservableObject {
                     // Deadline è passato, programma all'inizio del primo slot
                     if let firstSlot = workingHours.first {
                         let startTime = firstSlot.start
-                        let endTime = startTime.addingTimeInterval(task.estimatedDuration)
+                        let endTime = startTime.addingTimeInterval(task.duration)
                         if endTime <= firstSlot.end {
-                            let scheduledTask = ScheduledTask(
-                                task: task,
-                                scheduledStartTime: startTime,
-                                scheduledEndTime: endTime
-                            )
+                            let scheduledTask = Placement(entry: task, start: startTime, end: endTime)
                             scheduledTasks.append(scheduledTask)
                             continue
                         }
@@ -197,14 +221,14 @@ class ScheduleManager: ObservableObject {
                 let currentSlot = workingHours[currentTimeIndex]
                 let slotEnd = currentSlot.end
 
-                if currentSlotStart.addingTimeInterval(task.estimatedDuration) <= slotEnd {
-                    let scheduledTask = ScheduledTask(
-                        task: task,
-                        scheduledStartTime: currentSlotStart,
-                        scheduledEndTime: currentSlotStart.addingTimeInterval(task.estimatedDuration)
+                if currentSlotStart.addingTimeInterval(task.duration) <= slotEnd {
+                    let scheduledTask = Placement(
+                        entry: task,
+                        start: currentSlotStart,
+                        end: currentSlotStart.addingTimeInterval(task.duration)
                     )
                     scheduledTasks.append(scheduledTask)
-                    currentSlotStart = scheduledTask.scheduledEndTime
+                    currentSlotStart = scheduledTask.end
                     break
                 } else {
                     currentTimeIndex += 1
@@ -221,7 +245,7 @@ class ScheduleManager: ObservableObject {
         // Può capitare quando la riorganizzazione passa più volte sugli stessi slot.
         var seenKeys = Set<String>()
         let dedupedScheduledTasks = scheduledTasks.filter { scheduled in
-            let key = "\(scheduled.task.id.uuidString)_\(scheduled.scheduledStartTime.timeIntervalSince1970)"
+            let key = "\(scheduled.entry.id)_\(scheduled.start.timeIntervalSince1970)"
             if seenKeys.contains(key) {
                 return false
             }
@@ -243,9 +267,16 @@ class ScheduleManager: ObservableObject {
             return
         }
         
-        // Verifica che taskManager sia accessibile (protezione contro deallocazione)
-        // Cattura una copia locale delle task per evitare accessi concorrenti
         let tasks = taskManager.tasks
+        var updatedTasks = tasks
+        var hasScheduleChanges = false
+
+        func updateSchedule(at index: Int, date: Date, time: Date) {
+            guard updatedTasks[index].scheduledDate != date || updatedTasks[index].scheduledTime != time else { return }
+            updatedTasks[index].scheduledDate = date
+            updatedTasks[index].scheduledTime = time
+            hasScheduleChanges = true
+        }
         
         isReorganizing = true
         lastReorganizationTime = now
@@ -283,8 +314,8 @@ class ScheduleManager: ObservableObject {
                 for index in tasks.indices where tasks[index].status == .pending && !tasks[index].isIgnored {
                     let task = tasks[index]
                     if task.metadata["baseTask"]?.value as? Bool == true && task.scheduledDate == nil {
-                        let (scheduledDate, scheduledTime) = scheduleTaskAutomatically(task: task)
-                        taskManager.updateTaskSchedule(taskID: task.id, scheduledDate: scheduledDate, scheduledTime: scheduledTime)
+                        let (scheduledDate, scheduledTime) = scheduleTaskAutomatically(task: task, scheduledTasks: updatedTasks)
+                        updateSchedule(at: index, date: scheduledDate, time: scheduledTime)
                     }
                 }
             }
@@ -443,14 +474,7 @@ class ScheduleManager: ObservableObject {
                         let start = fixedTime
                         let end = start.addingTimeInterval(task.estimatedDuration)
 
-                        // Verifica che la task esista ancora prima di aggiornarla
-                        if tasks.contains(where: { $0.id == task.id }) {
-                            taskManager.updateTaskSchedule(
-                                taskID: task.id,
-                                scheduledDate: fixedDate,
-                                scheduledTime: start
-                            )
-                        }
+                        updateSchedule(at: idx, date: fixedDate, time: start)
 
                         fixedTimeBlocks.append((start: start, end: end))
                     }
@@ -584,13 +608,7 @@ class ScheduleManager: ObservableObject {
                         occupiedBlocks.append((start: start, end: taskEnd))
                         occupiedBlocks.sort { $0.start < $1.start }
                         
-                        if tasks.contains(where: { $0.id == task.id }) {
-                            taskManager.updateTaskSchedule(
-                                taskID: task.id,
-                                scheduledDate: date,
-                                scheduledTime: start
-                            )
-                        }
+                        updateSchedule(at: idx, date: date, time: start)
                     }
                 }
             }
@@ -602,13 +620,7 @@ class ScheduleManager: ObservableObject {
                     occupiedBlocks.append((start: start, end: taskEnd))
                     occupiedBlocks.sort { $0.start < $1.start }
                     
-                    if tasks.contains(where: { $0.id == task.id }) {
-                        taskManager.updateTaskSchedule(
-                            taskID: task.id,
-                            scheduledDate: date,
-                            scheduledTime: start
-                        )
-                    }
+                    updateSchedule(at: idx, date: date, time: start)
                 }
             }
             
@@ -619,13 +631,7 @@ class ScheduleManager: ObservableObject {
                     occupiedBlocks.append((start: start, end: taskEnd))
                     occupiedBlocks.sort { $0.start < $1.start }
                     
-                    if tasks.contains(where: { $0.id == task.id }) {
-                        taskManager.updateTaskSchedule(
-                            taskID: task.id,
-                            scheduledDate: date,
-                            scheduledTime: start
-                        )
-                    }
+                    updateSchedule(at: idx, date: date, time: start)
                 }
             }
             
@@ -636,13 +642,7 @@ class ScheduleManager: ObservableObject {
                     occupiedBlocks.append((start: start, end: taskEnd))
                     occupiedBlocks.sort { $0.start < $1.start }
                     
-                    if tasks.contains(where: { $0.id == task.id }) {
-                        taskManager.updateTaskSchedule(
-                            taskID: task.id,
-                            scheduledDate: date,
-                            scheduledTime: start
-                        )
-                    }
+                    updateSchedule(at: idx, date: date, time: start)
                 }
             }
             
@@ -653,13 +653,7 @@ class ScheduleManager: ObservableObject {
                     occupiedBlocks.append((start: start, end: taskEnd))
                     occupiedBlocks.sort { $0.start < $1.start }
                     
-                    if tasks.contains(where: { $0.id == task.id }) {
-                        taskManager.updateTaskSchedule(
-                            taskID: task.id,
-                            scheduledDate: date,
-                            scheduledTime: start
-                        )
-                    }
+                    updateSchedule(at: idx, date: date, time: start)
                 } else {
                     // Nessuno slot disponibile per task opzionale - OK, viene saltata
                     print("[ScheduleManager] 🔵 Task opzionale non schedulata (nessuno spazio): \(task.title)")
@@ -667,6 +661,8 @@ class ScheduleManager: ObservableObject {
             }
         }
 
+        guard hasScheduleChanges else { return }
+        taskManager.tasks = updatedTasks
         taskManager.saveTasks()
         taskManager.updateCounter += 1
     }
@@ -1268,7 +1264,7 @@ class ScheduleManager: ObservableObject {
     }
 
     /// Trova il prossimo slot disponibile rispettando gli orari lavorativi, durate reali, pause e interruzioni
-    private func nextAvailableSlot(on date: Date, duration: TimeInterval) -> Date? {
+    private func nextAvailableSlot(on date: Date, duration: TimeInterval, scheduledTasks: [DailyTask]? = nil) -> Date? {
         let calendar = Calendar.current
         let now = Date()
         
@@ -1296,7 +1292,7 @@ class ScheduleManager: ObservableObject {
         }
 
         // Task già programmati in quel giorno (solo pending/non ignorati)
-        let sameDayTasks = taskManager.tasks
+        let sameDayTasks = (scheduledTasks ?? taskManager.tasks)
             .filter { $0.status == .pending && !$0.isIgnored && $0.scheduledDate.map { calendar.isDate($0, inSameDayAs: targetDate) } == true && $0.scheduledTime != nil }
             .sorted { ($0.scheduledTime ?? dayStart) < ($1.scheduledTime ?? dayStart) }
 
@@ -1436,7 +1432,7 @@ class ScheduleManager: ObservableObject {
     }
 
     /// Schedula automaticamente un task in base alla priorità/scadenza e orari lavorativi
-    func scheduleTaskAutomatically(task: DailyTask) -> (Date, Date) {
+    func scheduleTaskAutomatically(task: DailyTask, scheduledTasks: [DailyTask]? = nil) -> (Date, Date) {
         let calendar = Calendar.current
         let today = Date()
         let now = Date()
@@ -1471,7 +1467,7 @@ class ScheduleManager: ObservableObject {
                 continue
             }
 
-            if let start = nextAvailableSlot(on: candidateDate, duration: task.estimatedDuration) {
+            if let start = nextAvailableSlot(on: candidateDate, duration: task.estimatedDuration, scheduledTasks: scheduledTasks) {
                 // Controllo finale: non permettere date nel passato
                 if start >= now {
                     return (calendar.startOfDay(for: candidateDate), start)

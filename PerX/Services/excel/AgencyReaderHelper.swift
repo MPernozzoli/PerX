@@ -83,7 +83,7 @@ class AgencyReaderHelper {
             
             return ParsedAgenzia(codice: "", nome: titleCase(trimmed))
             
-        case .unipolItalia:
+        case .unipolItalia, .vittoriaAssicurazioni:
             // Per Unipol: formato da definire, per ora usiamo default
             fallthrough
             

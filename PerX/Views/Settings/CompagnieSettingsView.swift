@@ -175,6 +175,11 @@ struct CompagnieSettingsView: View {
             
             // Range e Target
             sectionTitle("Range e Target")
+            if compagnia == .vittoriaAssicurazioni {
+                Text("Valori iniziali generici, non indicazioni ufficiali Vittoria. Configura i target prima di usarli come riferimento.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
                 GridRow {
                     rangeLiquidatoFields(compagnia)

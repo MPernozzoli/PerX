@@ -6,6 +6,7 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
     case zurich = "Zurich Group"
     case generali = "Generali"
     case unipolSai = "UnipolSai"
+    case vittoria = "Vittoria Assicurazioni"
     case unknown = "Altro"
     
     static func from(nomeGruppo: String?) -> GruppoAssicurativo {
@@ -17,6 +18,8 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
             return .generali
         } else if nome.contains("unipol") {
             return .unipolSai
+        } else if nome.contains("vittoria") {
+            return .vittoria
         }
         return .unknown
     }
@@ -29,6 +32,8 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
             return [.cattolica, .generaliItalia]
         case .unipolSai:
             return [.unipolItalia]
+        case .vittoria:
+            return [.vittoriaAssicurazioni]
         case .unknown:
             return []
         }
@@ -42,6 +47,7 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
         case .zurich: return (0.0, 0.47, 0.78)      // Blu Zurich
         case .generali: return (0.77, 0.12, 0.23)  // Rosso Generali
         case .unipolSai: return (0.0, 0.44, 0.25)  // Verde Unipol
+        case .vittoria: return (0.08, 0.35, 0.67)  // Colore UI, non regola di business
         case .unknown: return (0.5, 0.5, 0.5)      // Grigio
         }
     }
@@ -52,6 +58,7 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
         case .zurich: return "building.2.fill"
         case .generali: return "building.columns.fill"
         case .unipolSai: return "shield.fill"
+        case .vittoria: return "building.2.fill"
         case .unknown: return "questionmark.circle.fill"
         }
     }
@@ -62,6 +69,7 @@ enum GruppoAssicurativo: String, CaseIterable, Codable {
         case .zurich: return "Zurich"
         case .generali: return "Generali"
         case .unipolSai: return "Unipol"
+        case .vittoria: return "Vittoria"
         case .unknown: return "Altro"
         }
     }
@@ -74,6 +82,7 @@ enum Compagnia: String, CaseIterable, Codable {
     case cattolica = "Cattolica"
     case generaliItalia = "Generali Italia"
     case unipolItalia = "Unipol Italia"
+    case vittoriaAssicurazioni = "Vittoria Assicurazioni"
     case unknown = "Altro"
     
     // MARK: - Detection
@@ -89,6 +98,8 @@ enum Compagnia: String, CaseIterable, Codable {
             return .generaliItalia
         } else if nome.contains("unipol") && nome.contains("italia") {
             return .unipolItalia
+        } else if nome.contains("vittoria") {
+            return .vittoriaAssicurazioni
         }
         return .unknown
     }
@@ -115,6 +126,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .cattolica: return "CAT"
         case .generaliItalia: return "GEN"
         case .unipolItalia: return "UNI"
+        case .vittoriaAssicurazioni: return "VIT"
         case .unknown: return "XXX"
         }
     }
@@ -124,6 +136,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .zurichItalia: return .zurich
         case .cattolica, .generaliItalia: return .generali
         case .unipolItalia: return .unipolSai
+        case .vittoriaAssicurazioni: return .vittoria
         case .unknown: return .unknown
         }
     }
@@ -137,6 +150,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .cattolica: return (0.85, 0.55, 0.0)        // Arancione Cattolica
         case .generaliItalia: return (0.77, 0.12, 0.23)  // Rosso Generali
         case .unipolItalia: return (0.0, 0.44, 0.25)     // Verde Unipol
+        case .vittoriaAssicurazioni: return (0.08, 0.35, 0.67)
         case .unknown: return (0.5, 0.5, 0.5)            // Grigio
         }
     }
@@ -148,6 +162,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .cattolica: return "c.circle.fill"
         case .generaliItalia: return "g.circle.fill"
         case .unipolItalia: return "u.circle.fill"
+        case .vittoriaAssicurazioni: return "v.circle.fill"
         case .unknown: return "questionmark.circle.fill"
         }
     }
@@ -160,6 +175,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .cattolica: return nil     // TODO: "logo_cattolica"
         case .generaliItalia: return nil // TODO: "logo_generali"
         case .unipolItalia: return nil  // TODO: "logo_unipol"
+        case .vittoriaAssicurazioni: return nil
         case .unknown: return nil
         }
     }
@@ -171,6 +187,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .cattolica: return "Cattolica"
         case .generaliItalia: return "Generali"
         case .unipolItalia: return "Unipol"
+        case .vittoriaAssicurazioni: return "Vittoria"
         case .unknown: return "Altro"
         }
     }
@@ -196,7 +213,7 @@ enum Compagnia: String, CaseIterable, Codable {
     /// - Zurich: solo per sinistri non indennizzabili o con vincolo bancario
     var attoSempreRichiesto: Bool {
         switch self {
-        case .cattolica, .generaliItalia, .unipolItalia:
+        case .cattolica, .generaliItalia, .unipolItalia, .vittoriaAssicurazioni:
             return true
         case .zurichItalia:
             return false // Zurich richiede atto solo in casi specifici
@@ -219,6 +236,9 @@ enum Compagnia: String, CaseIterable, Codable {
             return [.foto, .verbale, .atto]
         case .zurichItalia:
             return [.foto, .verbale] // Atto gestito separatamente
+        case .vittoriaAssicurazioni:
+            // Fonte Chiari: per la chiusura sono sempre richiesti foto e atto.
+            return [.foto, .atto]
         case .unknown:
             return [.foto]
         }
@@ -243,7 +263,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .unipolItalia:
             // Unipol: da 250 a 4k
             return (min: 250, max: 4000)
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             return (min: 1, max: 10000)
         }
     }
@@ -260,7 +280,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .unipolItalia:
             // Unipol: da 1 a 4k (con eccezioni, non tutti i sinistri sono in PL)
             return (min: 1, max: 4000)
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             return (min: 1, max: 10000)
         }
     }
@@ -279,7 +299,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .unipolItalia:
             // Unipol: <750
             return 750
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             return 1000
         }
     }
@@ -296,7 +316,7 @@ enum Compagnia: String, CaseIterable, Codable {
         case .unipolItalia:
             // Unipol: 5%
             return 5
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             return 10
         }
     }
@@ -317,7 +337,7 @@ enum Compagnia: String, CaseIterable, Codable {
             return 85
         case .zurichItalia:
             return 90
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             return 85
         }
     }
@@ -459,7 +479,7 @@ class CompagniaService {
                 progressivo: progressivo ?? 1
             )
             
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             // Fallback generico
             return "\(riferimento)_\(tipoFile.rawValue)"
         }
@@ -625,7 +645,7 @@ class CompagniaService {
                     progressivo: progressivo
                 )
                 
-            case .unknown:
+            case .vittoriaAssicurazioni, .unknown:
                 progressivo = progressivoGenerale
                 progressivoGenerale += 1
                 nomeFile = "\(riferimento)_\(tipo.rawValue)"
@@ -670,7 +690,7 @@ class CompagniaService {
             let segments = segmentaUnipol(numeroCompleto)
             segmenti.append(contentsOf: segments)
             
-        case .unknown:
+        case .vittoriaAssicurazioni, .unknown:
             break
         }
         

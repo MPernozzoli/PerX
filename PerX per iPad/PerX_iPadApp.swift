@@ -28,7 +28,7 @@ struct PerX_iPadApp: App {
             api: pushAPI,
             bundleId: Bundle.main.bundleIdentifier,
             appIdentifier: "perx_ipad",
-            environment: "production"
+            environment: PushDispatcher.signedAPNsEnvironment
         )
         CallSessionShared.shared.api = pushAPI
         PushDispatcher.shared.incomingCallHandler = { payload, completion in
@@ -37,8 +37,8 @@ struct PerX_iPadApp: App {
         CallProviderShared.shared.onAnswer = { sessionId in
             await CallSessionShared.shared.connect(toSessionId: sessionId)
         }
-        CallProviderShared.shared.onEnd = { _ in
-            await CallSessionShared.shared.endActive()
+        CallProviderShared.shared.onEnd = { sessionId in
+            await CallSessionShared.shared.endFromCallKit(sessionId: sessionId)
         }
     }
 

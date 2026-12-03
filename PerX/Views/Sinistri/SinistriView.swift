@@ -7,10 +7,14 @@ struct SinistriView: View {
     @StateObject private var viewModel = SinistriViewModel()
     @ObservedObject private var appState = AppState.shared
     
-    @FetchRequest(
-        entity: Sinistro.entity(),
-        sortDescriptors: [NSSortDescriptor(keyPath: \Sinistro.riferimento, ascending: true)]
-    ) private var sinistri: FetchedResults<Sinistro>
+    @FetchRequest private var sinistri: FetchedResults<Sinistro>
+
+    init() {
+        _sinistri = FetchRequest(
+            sortDescriptors: [NSSortDescriptor(keyPath: \Sinistro.riferimento, ascending: true)],
+            predicate: AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail)
+        )
+    }
     
     // MARK: - Computed (delegato al ViewModel)
     
@@ -28,34 +32,8 @@ struct SinistriView: View {
     
     // MARK: - Body
     
-    @State private var contentReady = false
-
     var body: some View {
-        Group {
-            if contentReady {
-                loadedBody
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    GearCaption(text: "Apro i sinistri")
-                    SkeletonBlock(height: 32)
-                    SkeletonBlock()
-                    SkeletonBlock()
-                    SkeletonBlock()
-                    SkeletonBlock()
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-        }
-        .onAppear {
-            performFolderScanIfNeeded()
-            applyClaimScope()
-            guard !contentReady else { return }
-            Task { @MainActor in
-                await Task.yield()
-                contentReady = true
-            }
-        }
+        loadedBody
         .onChange(of: sinistri.count) { _ in
             viewModel.invalidateCache()
         }
@@ -292,7 +270,8 @@ struct SinistriView: View {
     }
     
     private var sinistriListView: some View {
-        ZStack(alignment: .bottom) {
+        let currentList = filteredSinistri
+        return ZStack(alignment: .bottom) {
             VStack(spacing: 16) {
                 StateCounterView(
                     sinistri: sinistri,
@@ -309,7 +288,7 @@ struct SinistriView: View {
                     searchIsExpanded: $viewModel.searchIsExpanded
                 )
                 
-                if filteredSinistri.isEmpty && !viewModel.searchText.isEmpty {
+                if currentList.isEmpty && !viewModel.searchText.isEmpty {
                     NoResultsView(
                         searchInFilteredOnly: viewModel.searchInFilteredOnly,
                         onToggleSearch: {
@@ -317,7 +296,7 @@ struct SinistriView: View {
                         }
                     )
                 } else {
-                    sinistriTable
+                    sinistriTable(currentList)
                 }
             }
             
@@ -392,11 +371,11 @@ struct SinistriView: View {
         .padding(.bottom, 16)
     }
     
-    private var sinistriTable: some View {
+    private func sinistriTable(_ currentList: [Sinistro]) -> some View {
         VStack(spacing: 0) {
             tableHeader
             Divider()
-            tableList
+            tableList(currentList)
         }
     }
     
@@ -461,9 +440,8 @@ struct SinistriView: View {
         .contentShape(Rectangle())
     }
     
-    private var tableList: some View {
+    private func tableList(_ currentList: [Sinistro]) -> some View {
         let tasksByRif = activeTasksByRiferimento
-        let currentList = filteredSinistri
         
         return List {
             ForEach(currentList, id: \.objectID) { sinistro in
@@ -510,7 +488,7 @@ struct SinistriView: View {
                 }
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-                .id("\(sinistro.objectID)-\(sinistro.riferimento ?? "")")
+                .id(sinistro.objectID)
             }
         }
         .listStyle(.plain)
@@ -775,11 +753,6 @@ struct SinistriView: View {
     
     // MARK: - Helper Methods
     
-    private func performFolderScanIfNeeded() {
-        // I file sono ora gestiti internamente in Application Support
-        // Non è più necessaria la scansione delle cartelle esterne
-    }
-
     private func applyClaimScope() {
         sinistri.nsPredicate = AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail)
     }

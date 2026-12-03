@@ -46,6 +46,10 @@ struct AISettingsView: View {
     enum ModelType {
         case text
     }
+
+    private var appleIntelligenceStatus: AppleAIService.AvailabilityStatus {
+        AppleAIService.shared.availabilityStatus
+    }
     
     var body: some View {
         ScrollView {
@@ -235,16 +239,26 @@ struct AISettingsView: View {
                 GroupBox("Apple Intelligence") {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Abilita Apple Intelligence", isOn: $enableAppleIntelligence)
-                        
+
+                        Label(
+                            appleIntelligenceStatus.message,
+                            systemImage: appleIntelligenceStatus.isAvailable
+                                ? "checkmark.circle.fill"
+                                : "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundColor(appleIntelligenceStatus.isAvailable ? .green : .orange)
+
                         if enableAppleIntelligence {
-                            Text("Apple Intelligence è sempre disponibile e viene usato per:")
+                            Text("Quando il modello è pronto, viene usato per:")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             
                             VStack(alignment: .leading, spacing: 4) {
+                                Label("Riepilogo della dashboard", systemImage: "rectangle.text.magnifyingglass")
                                 Label("Riassunti email", systemImage: "envelope")
-                                Label("Guardrailing dei risultati", systemImage: "shield.checkered")
-                                Label("Analisi testi base", systemImage: "text.alignleft")
+                                Label("Riscrittura di bozze e descrizioni", systemImage: "pencil.line")
+                                Label("Analisi semantica delle comunicazioni", systemImage: "text.alignleft")
                             }
                             .font(.caption)
                             .foregroundColor(.secondary)

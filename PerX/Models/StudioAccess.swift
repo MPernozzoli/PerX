@@ -69,7 +69,7 @@ struct StudioAccess: Codable, Equatable {
         chatColleghi: false,
         whatsapp: false,
         telegram: false,
-        chiamatePerx: false,
+        chiamatePerx: true,
         messaggiEsterni: false,
         linkPubblici: false,
         programmazioneRete: false,
@@ -110,7 +110,7 @@ struct StudioAccess: Codable, Equatable {
         copy.chatColleghi = false
         copy.whatsapp = false
         copy.telegram = false
-        copy.chiamatePerx = false
+        copy.chiamatePerx = true
         copy.messaggiEsterni = false
         copy.linkPubblici = false
         copy.programmazioneRete = false

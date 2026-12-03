@@ -115,13 +115,12 @@ final class SinistriViewModel: ObservableObject {
         }
         
         let allSinistri = Array(sinistri)
-        let isAdvancedSearch = !searchInFilteredOnly
         let hasSearchText = !debouncedSearchText.isEmpty
+        let isAdvancedSearch = hasSearchText && !searchInFilteredOnly
         let hasSelectedStates = !selectedStates.isEmpty
 
-        var filtered = allSinistri.filter {
-            AccountClaimScope.includes($0, email: GoogleAuthService.shared.userEmail)
-        }
+        let scope = AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail)
+        var filtered = allSinistri.filter { scope.evaluate(with: $0) }
         filtered = applyAssigneeFilter(to: filtered, isAdvancedSearch: isAdvancedSearch)
         
         // Step 0.5: Filtro recenti (anno corrente e anno-1)

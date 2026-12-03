@@ -1,6 +1,6 @@
 ---
 tags: [perx, funzionalita, ai, ollama]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # AI locale e cloud
@@ -118,6 +118,33 @@ hardened runtime attivo sull'XPC service, con lo stesso workflow Developer ID.
 - Il riepilogo IA della Dashboard richiede Apple Intelligence reale, senza fallback a un altro
   provider sotto la stessa etichetta. Se il modello non risponde, la UI mostra un riepilogo
   locale deterministico con una nota esplicita; le Impostazioni espongono lo stato runtime reale.
+- **Proattività della Regia (2026-12-03).** `RegiaWorker` e `Regia/Proattivita/` usano `AppleAIService` (livello L1,
+  nessun dato esce dal Mac) per classificare i file di una pratica, verificare un atto firmato e preparare la bozza
+  di perizia; i dati dichiarati dal modello (IBAN, importi, nomi, frasi di polizza) valgono solo se sono scritti
+  nel testo letto, e il backend riapplica le sue regole. Fatti verificati su Apple Intelligence reale: contesto di
+  8192 token (si passano estratti ≤ ~5500 caratteri), nessun allegato immagine/PDF (si passa il testo letto da
+  PDFKit/OCR più le etichette Vision), risposte talvolta racchiuse in recinti ```. Dettagli e limiti →
+  [[Regia-Agenti-e-Tenant-Chiari]] §3.11.
+- **Regia → `AIManager` (2026-12-03).** Il worker della Regia non chiama più `AppleAIService` direttamente: usa
+  `AIManager.esegui(_:timeout:)` (nuovo, async), con task `.textAnalysis`, priorità `.primary`, provider
+  `appleIntelligence` e `allowFallback: false`. Il task è marcato «riservato»: non entra nello storico (che finisce in
+  `UserDefaults` per tre giorni con prompt e risultati interi) e il risultato non resta in `taskResults`. Ha un limite
+  di tempo di 180 s.
+- **Valutazione di `AIManager` (2026-12-03).** Funziona come coda centrale, ma ha difetti: (1) lo storico persiste
+  `AITask.parameters` e risultati in chiaro in `UserDefaults` — per dati riservati va evitato (risolto solo per i task
+  riservati); (2) `taskResults` non viene mai svuotato; (3) nessun timeout per task: un modello bloccato occupa uno slot
+  per sempre (aggiunto in `esegui`); (4) `suspendSecondaryTasks` annulla il `Task` ma `resumeSecondaryTasks` rilancia
+  `processTask`: rischio di doppia esecuzione, per questo la Regia usa `.primary`; (5) catene di fallback silenziose
+  (es. `chat` → Phi-3 → Apple) che cambiano il modello sotto la stessa etichetta; (6) i provider cloud sono stub
+  (`modelUnavailable`) e il provider finale predefinito è `cloudOpenAI`; (7) `maxRetries` non è usato; (8) 926 righe,
+  tutto su `@MainActor`, API a callback. Da ripulire: vedi [[06-Decisioni-e-Intenzioni-Future]] (2026-12-03).
+- **OCR documenti (2026-12-03).** `Services/Files/DocumentOCRService.swift`, usato dal lettore della Regia (`RegiaLettore`)
+  per scansioni e immagini: `VNRecognizeTextRequest` in `it-IT`/`en-US` più `RecognizeDocumentsRequest` (macOS 26) per le
+  tabelle, rese come righe `a | b | c` al loro posto nel testo. Le celle vuote si riempiono con il testo letto sulla pagina
+  o rileggendo la cella ingrandita (cifre isolate, max 40 celle); ciò che la tabella non riporta non si scarta. Se la
+  lettura documenti fallisce resta il testo semplice. Il PDF nato digitale usa sempre il testo nativo. `MediaEditorService`
+  (OCR manuale del visualizzatore) ora imposta le lingue ma non ricostruisce tabelle. Provato su un preventivo sintetico
+  (tabella completa; circa 0,8 s a caldo, circa 48 s al primo uso di un eseguibile nuovo su M2 Max), non su documenti reali.
 - `CloudAIService` / `ClaudeAIService` — AI cloud.
 - `LocalModelService` — AI locale (si appoggia al Local Agent per Ollama).
 

@@ -84,7 +84,7 @@ class EmailPatternMatcher {
     }
 
     /// Estrae il riferimento interno
-    /// Priorità: riferimento Chiari `26-602322`, poi i pattern a 7 cifre.
+    /// Priorità: riferimento Chiari `26-123456`, poi i pattern a 7 cifre.
     private func extractRiferimento(from text: String) -> String? {
         let chiariPatterns = [
             #"\b(\d{2}-\d{6})\b"#,

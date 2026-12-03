@@ -46,6 +46,7 @@ struct UnifiedEmailRow: View {
     let style: Style
     let isSelected: Bool
     let showToolbar: Bool
+    private let downloadsPreview: Bool
     let thread: SinistroEmailThread?
     
     // OTTIMIZZAZIONE: Dati pre-calcolati passati dalla vista padre
@@ -72,8 +73,7 @@ struct UnifiedEmailRow: View {
     @State private var showAllRecipients = false
     @State private var isSubjectExpanded = false
     @State private var isSentEmailRead: Bool?
-    @State private var isLoadingBody = false
-    @State private var bodyLoadTask: Task<Void, Never>?
+    @State private var finishedLoadingBody = false
     
     // MARK: - Computed Properties
     
@@ -104,6 +104,7 @@ struct UnifiedEmailRow: View {
         thread: SinistroEmailThread? = nil,
         isSentByUser: Bool = false,
         hasGeneratedTask: Bool = false,
+        downloadsPreview: Bool = true,
         onSelect: (() -> Void)? = nil,
         onReply: (() -> Void)? = nil,
         onReplyAll: (() -> Void)? = nil,
@@ -121,6 +122,7 @@ struct UnifiedEmailRow: View {
         self.thread = thread
         self.isSentByUser = isSentByUser
         self.hasGeneratedTask = hasGeneratedTask
+        self.downloadsPreview = downloadsPreview
         self.onSelect = onSelect
         self.onReply = onReply
         self.onReplyAll = onReplyAll
@@ -193,21 +195,14 @@ struct UnifiedEmailRow: View {
                 previewText = nil
                 generatePreviewIfNeeded()
             }
-            // Reset body loading quando cambia email
-            bodyLoadTask?.cancel()
-            isLoadingBody = false
         }
         .task(id: currentEmail.id) {
-            // Download body solo se necessario e non già in corso
             guard style == .detailed,
-                  currentEmail.body == nil || currentEmail.body!.isEmpty,
-                  !isLoadingBody else { return }
+                  currentEmail.body?.isEmpty != false else { return }
             
-            isLoadingBody = true
-            bodyLoadTask = Task {
-                await loadEmailBody()
-                isLoadingBody = false
-            }
+            finishedLoadingBody = false
+            await loadEmailBody(for: currentEmail.id)
+            if !Task.isCancelled { finishedLoadingBody = true }
         }
     }
     
@@ -575,8 +570,11 @@ struct UnifiedEmailRow: View {
             MailHTMLView(htmlString: body, dynamicHeight: $webViewHeight)
                 .frame(height: max(webViewHeight, 100))
                 .frame(maxWidth: .infinity)
+        } else if finishedLoadingBody {
+            Text("Contenuto del messaggio non disponibile")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 100)
         } else {
-            // Caricamento in corso - il task è gestito a livello di body
             VStack(spacing: 12) {
                 ProgressView()
                     .scaleEffect(0.8)
@@ -650,7 +648,7 @@ struct UnifiedEmailRow: View {
         
         if let body = currentEmail.body, !body.isEmpty {
             previewText = EmailHelpers.generatePreview(from: body)
-        } else {
+        } else if downloadsPreview {
             isGeneratingPreview = true
             Task(priority: .utility) {
                 // Prova dal repository (in memoria)
@@ -693,38 +691,12 @@ struct UnifiedEmailRow: View {
         }
     }
     
-    private func loadEmailBody() async {
-        // Prova dal repository
-        if let updated = EmailRepository.shared.getEmail(byId: currentEmail.id),
-           updated.body != nil {
-            await MainActor.run {
-                currentEmail = updated.keepingAttachmentNotice(from: currentEmail)
-            }
-            return
-        }
-        
-        // Richiedi download prioritario (l'utente sta visualizzando questa email)
-        await EmailQueueService.shared.prioritizeEmail(currentEmail.id)
-        
-        let maxAttempts = 20
-        var attempt = 0
-        var delay: UInt64 = 200_000_000
-        
-        while attempt < maxAttempts {
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: delay)
-            attempt += 1
-            
-            if let updated = EmailRepository.shared.getEmail(byId: currentEmail.id),
-               updated.body != nil {
-                await MainActor.run {
-                    currentEmail = updated.keepingAttachmentNotice(from: currentEmail)
-                }
-                return
-            }
-            
-            delay = min(delay + 50_000_000, 1_000_000_000)
-        }
+    private func loadEmailBody(for emailID: String) async {
+        await MailViewModel.shared.fetchFullEmail(for: emailID)
+        guard !Task.isCancelled, currentEmail.id == emailID,
+              let updated = EmailRepository.shared.getEmail(byId: emailID),
+              updated.body?.isEmpty == false else { return }
+        currentEmail = updated.keepingAttachmentNotice(from: currentEmail)
     }
     
     // MARK: - Default Actions

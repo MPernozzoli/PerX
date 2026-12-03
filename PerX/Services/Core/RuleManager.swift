@@ -119,6 +119,23 @@ class RuleManager: ObservableObject {
                 maxFileSizeMB: 8,
                 requiresDocumentation: [.policy, .photos, .estimate]
             )
+
+        case .vittoriaAssicurazioni:
+            // Fonte Chiari: in chiusura servono foto e atto; la firma non è
+            // sempre presente (negative e chiusure dopo solleciti). Non
+            // deduciamo nomenclature proprietarie, SLA o soglie non fornite.
+            return CompanyRuleSet(
+                companyId: compagnia.rawValue,
+                closureDeadlineDays: 30,
+                reminderAfterDays: 10,
+                requiresActSignature: false,
+                useOutcomeAsActDate: false,
+                alwaysAttachLightningReport: false,
+                nomenclatureType: .numeric,
+                allowedFileTypes: ["pdf", "jpg", "jpeg", "png"],
+                maxFileSizeMB: 10,
+                requiresDocumentation: [.photos]
+            )
             
         case .unknown:
             return CompanyRuleSet(
@@ -150,7 +167,7 @@ class RuleManager: ObservableObject {
     func getRules(for sinistro: Sinistro) -> CompanyRuleSet {
         let compagnia = Compagnia.detect(
             gruppo: sinistro.gruppo,
-            compagnia: nil
+            compagnia: sinistro.nomeCompagnia
         )
         return getRules(for: compagnia)
     }
@@ -230,6 +247,10 @@ class RuleManager: ObservableObject {
     
     /// Calcola la deadline per un sinistro
     func calculateDeadline(for sinistro: Sinistro) -> Date? {
+        let compagnia = Compagnia.detect(gruppo: sinistro.gruppo, compagnia: sinistro.nomeCompagnia)
+        if compagnia == .vittoriaAssicurazioni && customCompanyRules[compagnia.rawValue] == nil {
+            return nil // Nessuno SLA Vittoria è stato documentato nella fonte.
+        }
         let rules = getRules(for: sinistro)
         
         // Usa dataAssegnazione se disponibile, altrimenti dataIncarico
@@ -244,6 +265,10 @@ class RuleManager: ObservableObject {
     
     /// Calcola quando inviare un sollecito
     func calculateReminderDate(for sinistro: Sinistro, from referenceDate: Date = Date()) -> Date? {
+        let compagnia = Compagnia.detect(gruppo: sinistro.gruppo, compagnia: sinistro.nomeCompagnia)
+        if compagnia == .vittoriaAssicurazioni && customCompanyRules[compagnia.rawValue] == nil {
+            return nil // Non introdurre solleciti a scadenze non confermate.
+        }
         let rules = getRules(for: sinistro)
         
         return Calendar.current.date(
@@ -286,7 +311,7 @@ class RuleManager: ObservableObject {
     ) -> String {
         let compagnia = Compagnia.detect(
             gruppo: sinistro.gruppo,
-            compagnia: nil
+            compagnia: sinistro.nomeCompagnia
         )
         
         return compagniaService.generaNomeFile(

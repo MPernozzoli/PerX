@@ -168,6 +168,16 @@ struct StateCounterView: View {
                 refreshCountsSnapshot()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .accountClaimScopeChanged)) { _ in
+            Task { @MainActor in
+                refreshCountsSnapshot()
+            }
+        }
+        // Il fetch può aggiornarsi dopo la notifica del contesto: ricalcolare
+        // quando SwiftUI ha effettivamente ricevuto le righe e i loro stati.
+        .onChange(of: sinistri.map { "\($0.objectID.uriRepresentation())|\($0.stato ?? "")" }) { _ in
+            refreshCountsSnapshot()
+        }
         .onChange(of: recentOnly) { _ in
             Task { @MainActor in
                 refreshCountsSnapshot()
@@ -512,23 +522,27 @@ struct StateCounterView: View {
     
     /// Sinistri pre-filtrati per i nuovi filtri (utente, recenti, ultimi, compagnia, agenzia, polizza)
     /// Usati per calcolare i conteggi degli stati
+    private var accountSinistri: [Sinistro] {
+        let scope = AccountClaimScope.predicate(for: GoogleAuthService.shared.userEmail)
+        return sinistri.filter { scope.evaluate(with: $0) }
+    }
+
     private var sinistriPerConteggiStati: [Sinistro] {
-        var filtered = Array(sinistri)
+        var filtered = accountSinistri
         
         // Filtro utente (assegnatario) - se disattivato: mostra tutti i sinistri dello studio
         if filterAssigneeEnabled {
             let targetEmail: String? = {
                 let stored = selectedAssigneeEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 if !stored.isEmpty { return stored }
-                let current = GoogleAuthService.shared.userEmail?.lowercased()
-                if let current, !current.isEmpty { return current }
-                return nil
+                return CurrentUserService.shared.currentUsername ?? GoogleAuthService.shared.userEmail?.lowercased()
             }()
             
             if let targetEmail {
+                let currentEmail = CurrentUserService.shared.currentEmail?.lowercased()
                 filtered = filtered.filter { sinistro in
                     let assigned = (sinistro.assignedToUserEmail ?? sinistro.ownerEmail ?? "").lowercased()
-                    return assigned == targetEmail
+                    return assigned == targetEmail || (currentEmail != targetEmail && assigned == currentEmail)
                 }
             }
         }
@@ -770,14 +784,14 @@ struct StateCounterView: View {
     /// Sinistri con cui l'utente ha interagito nelle ultime 24 ore
     private var ultimiSinistri: [Sinistro] {
         let recentInteractions = SinistroInteractionTracker.shared.getRecentInteractions(hoursAgo: 24)
-        return sinistri.filter { sinistro in
+        return accountSinistri.filter { sinistro in
             recentInteractions.contains(sinistro.id)
         }
     }
     
     @ViewBuilder
     private var recentFilterChip: some View {
-        let recentCount = sinistri.filter { $0.isRecente }.count
+        let recentCount = accountSinistri.filter { $0.isRecente }.count
         let ultimiCount = ultimiSinistri.count
         
         HStack(spacing: 4) {
@@ -835,9 +849,9 @@ struct StateCounterView: View {
     /// Sinistri base per i conteggi (filtrati per recenti se attivo)
     private var baseSinistriForCompanyFilter: [Sinistro] {
         if recentOnly {
-            return sinistri.filter { $0.isRecente }
+            return accountSinistri.filter { $0.isRecente }
         }
-        return Array(sinistri)
+        return accountSinistri
     }
     
     /// Verifica se c'è almeno una compagnia selezionata

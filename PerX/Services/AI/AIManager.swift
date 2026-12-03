@@ -124,6 +124,42 @@ class AIManager: ObservableObject {
         return task.id
     }
     
+    /// Esegue un task e attende l'esito. Pensato per chi lavora su dati riservati (la Regia: polizze, IBAN, atti).
+    ///
+    /// Il task passa dalla coda e dalla scelta del provider di sempre, ma è marcato «riservato»: né il testo
+    /// né l'esito entrano nello storico dei task (che finisce in UserDefaults per tre giorni) e il risultato
+    /// non resta in `taskResults`. Ha un limite di tempo: un modello bloccato non occupa la coda all'infinito.
+    func esegui(_ task: AITask, timeout: TimeInterval = 180) async -> Result<AIResult, AIError> {
+        var riservato = task
+        var contesto = riservato.context ?? [:]
+        contesto[Self.chiaveRiservato] = AnyCodable(true)
+        riservato.context = contesto
+        let id = riservato.id
+        return await withCheckedContinuation { continuation in
+            var consegnato = false
+            let consegna: (Result<AIResult, AIError>) -> Void = { esito in
+                guard !consegnato else { return }
+                consegnato = true
+                continuation.resume(returning: esito)
+            }
+            _ = enqueue(riservato, completion: { risultato in
+                if risultato.success {
+                    consegna(.success(risultato))
+                } else {
+                    consegna(.failure(risultato.error ?? .unknown("task non riuscito")))
+                }
+            })
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard !consegnato else { return }
+                self?.cancelTask(id)
+                consegna(.failure(.timeout))
+            }
+        }
+    }
+
+    static let chiaveRiservato = "riservato"
+
     /// Ottiene il risultato di un task
     func getResult(for taskID: UUID) -> AIResult? {
         return taskResults[taskID]
@@ -368,11 +404,12 @@ class AIManager: ObservableObject {
             )
         }
         
-        // Salva risultato
-        taskResults[taskID] = aiResult
-        
         // Trova il task originale per tracciare feedback
         let originalTask = activeTasks.first { $0.id == taskID }?.task
+        let riservato = originalTask?.context?[Self.chiaveRiservato]?.value as? Bool == true
+
+        // Salva risultato (i task riservati non lasciano il risultato in memoria oltre la callback)
+        if !riservato { taskResults[taskID] = aiResult }
         
         // Aggiorna task info
         if let index = activeTasks.firstIndex(where: { $0.id == taskID }) {
@@ -391,8 +428,8 @@ class AIManager: ObservableObject {
         // Rimuovi stream callback
         streamCallbacks.removeValue(forKey: taskID)
         
-        // Salva task per feedback e history (solo se successo)
-        if aiResult.success, let task = originalTask {
+        // Salva task per feedback e history (solo se successo, mai per i task riservati)
+        if aiResult.success, let task = originalTask, !riservato {
             // Il task viene salvato per permettere feedback successivo
             // La view che mostra il risultato può accedere al task tramite taskID
             
@@ -755,12 +792,8 @@ class AIManager: ObservableObject {
             }
             
         case .appleIntelligence:
-            let available = AppleAIService.shared.isAvailable
-            if available {
-                return (true, nil)
-            } else {
-                return (false, "Apple Intelligence non disponibile su questo dispositivo")
-            }
+            let status = AppleAIService.shared.availabilityStatus
+            return (status.isAvailable, status.isAvailable ? nil : status.message)
             
         case .cloudOpenAI:
             return (false, "Provider cloud disponibile solo tramite backend")

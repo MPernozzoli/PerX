@@ -23,9 +23,16 @@ final class IPadPushAPI: DevicePushAPI {
         let token: String
         let livekit_url: String
         let room_name: String
+        let is_pstn: Bool?
     }
-    private struct ActionBody: Encodable { let action_type: String }
-    private struct ActionResponse: Decodable { let session_id: String? }
+    private struct ActionBody: Encodable {
+        let action_type: String
+        let device_id: String? = CommunicationDeviceIdentity.current
+    }
+    private struct ActionResponse: Decodable {
+        let session_id: String?
+        let livekit_token: LiveKitTokenResponseDTO?
+    }
 
     func registerDeviceToken(
         token: String, tokenType: String, platform: String,
@@ -49,7 +56,17 @@ final class IPadPushAPI: DevicePushAPI {
             endpoint: "/api/v1/communications/sessions/\(sessionId)/livekit-token",
             body: EmptyBody()
         )
-        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name)
+        return PushLiveKitToken(token: resp.token, url: resp.livekit_url, roomName: resp.room_name, isPSTN: resp.is_pstn ?? false)
+    }
+
+    func answerIncomingCall(sessionId: String) async throws -> PushLiveKitToken? {
+        let response: ActionResponse = try await hub.cloudPost(
+            endpoint: "/api/v1/communications/sessions/\(sessionId)/actions",
+            body: ActionBody(action_type: "answer")
+        )
+        return response.livekit_token.map {
+            PushLiveKitToken(token: $0.token, url: $0.livekit_url, roomName: $0.room_name, isPSTN: $0.is_pstn ?? false)
+        }
     }
 
     func acknowledgeSessionAction(sessionId: String, actionType: String) async throws {

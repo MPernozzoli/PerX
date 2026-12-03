@@ -824,32 +824,7 @@ extension ConsuntivoStatsService {
         in context: NSManagedObjectContext,
         userEmail: String? = nil
     ) -> [Sinistro] {
-        let calendar = Calendar.current
-        let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: month))!
-        let endOfMonth = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: startOfMonth)!
-        let endOfMonthEnd = calendar.date(bySettingHour: 23, minute: 59, second: 59, of: endOfMonth)!
-        
-        var predicateFormat = "dataChiusura >= %@ AND dataChiusura <= %@ AND stato == %@"
-        var predicateArgs: [Any] = [startOfMonth as NSDate, endOfMonthEnd as NSDate, "Chiusa"]
-        
-        if let userEmail = userEmail?.lowercased(), !userEmail.isEmpty {
-            predicateFormat += " AND assignedToUserEmail ==[c] %@"
-            predicateArgs.append(userEmail)
-        }
-        
-        let request: NSFetchRequest<Sinistro> = Sinistro.fetchRequest
-        request.predicate = NSPredicate(format: predicateFormat, argumentArray: predicateArgs)
-        
-        do {
-            let sinistri = try context.fetch(request)
-            // Filtra escludendo "richiesta revisione"
-            return sinistri.filter { sinistro in
-                sinistro.stato == "Chiusa"
-            }
-        } catch {
-            print("Errore recupero sinistri chiusi: \(error)")
-            return []
-        }
+        getMonthlyClosedClaims(for: month, in: context, userEmail: userEmail)
     }
 }
 

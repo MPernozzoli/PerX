@@ -367,7 +367,7 @@ class GoogleAuthService: ObservableObject {
         NotificationCenter.default.post(name: .init("GoogleAuthStateChanged"), object: nil, userInfo: ["signedOut": false])
     }
 
-    private func refreshBackendSession(baseURL: String) async -> Bool {
+    func refreshBackendSession(baseURL: String) async -> Bool {
         guard let refreshToken = loadBackendValue(forKey: "refresh_token"),
               let url = URL(string: "\(baseURL)/api/v1/auth/refresh") else {
             return false

@@ -939,7 +939,7 @@ class ImportService: ObservableObject {
     
     // MARK: - Validazione Riferimento
     
-    /// Valida il formato del riferimento: 7 cifre, oppure riferimento Chiari `26-602322`.
+    /// Valida il formato del riferimento: 7 cifre, oppure riferimento Chiari `26-123456`.
     private func isValidRiferimentoFormat(_ riferimento: String) -> Bool {
         RiferimentoValidator.isValidFormat(riferimento)
     }

@@ -965,6 +965,7 @@ final class CloudKitRubricaSyncService: ObservableObject {
                 else if comp.contains("cattolica") { compagnia = .cattolica }
                 else if comp.contains("generali") { compagnia = .generaliItalia }
                 else if comp.contains("zurich") { compagnia = .zurichItalia }
+                else if comp.contains("vittoria") { compagnia = .vittoriaAssicurazioni }
                 else { compagnia = .unknown }
             } else {
                 compagnia = .unknown

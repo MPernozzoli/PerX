@@ -8,6 +8,7 @@ final class CallWindowManager: ObservableObject {
     static let windowIdentifier = "ActiveCall"
 
     @Published var isAlwaysOnTop: Bool = false
+    private var displayedSessionId: String?
 
     var window: NSWindow? {
         WindowManager.shared.getWindow(identifier: Self.windowIdentifier)
@@ -15,7 +16,8 @@ final class CallWindowManager: ObservableObject {
 
     private init() {}
 
-    func openCallWindow(token: CommunicationLiveKitToken, displayName: String) {
+    func openCallWindow(token: CommunicationLiveKitToken, displayName: String, isIncoming: Bool = false) {
+        displayedSessionId = token.sessionId
         let configuration = WindowConfiguration(
             identifier: Self.windowIdentifier,
             title: "Chiamata - \(displayName)",
@@ -28,15 +30,19 @@ final class CallWindowManager: ObservableObject {
             }
         )
 
-        let content = CallFloatingWindowView(token: token, displayName: displayName) {
-            CallWindowManager.shared.closeCallWindow()
+        let content = CallFloatingWindowView(token: token, displayName: displayName, isIncoming: isIncoming) {
+            guard self.displayedSessionId == token.sessionId else { return }
+            self.closeCallWindow()
         }
+        .id(token.sessionId)
         .environmentObject(self)
 
         WindowManager.shared.openWindow(
             identifier: Self.windowIdentifier,
             content: content,
-            configuration: configuration
+            configuration: configuration,
+            tabId: Self.windowIdentifier,
+            tabTitle: configuration.title
         )
 
         // Position top-right of main screen
@@ -46,6 +52,7 @@ final class CallWindowManager: ObservableObject {
     }
 
     func closeCallWindow() {
+        displayedSessionId = nil
         WindowManager.shared.closeWindow(identifier: Self.windowIdentifier)
     }
 
