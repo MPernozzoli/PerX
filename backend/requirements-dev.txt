@@ -4,4 +4,5 @@ pytest==8.3.5
 pytest-asyncio==0.25.3
 pytest-cov==6.0.0
 ruff==0.9.10
+moto[s3]==5.0.28
 aiosqlite==0.20.0
