@@ -105,7 +105,8 @@ i cinque host web previsti sono associati al progetto Vercel `perx` e il DNS è 
 | `bignami.perx.it` | CNAME Vercel indicato dal progetto | dominio principale Bignami Online |
 | `bignamionline.pynkstudio.eu` | `A 76.76.21.21` | alias secondario Bignami Online |
 | `login-perx.pynkstudio.eu` | `A 76.76.21.21` | attivo; fallback temporaneo alla landing PerX finché manca SSO |
-| `perx.it` | sostituire l'A attuale con `76.76.21.21` | DNS/certificato non validi |
+| `perx.it` | `A 216.150.1.1` | attivo su Vercel, HTTPS verificato il 2026-12-03 |
+| `www.perx.it` | `CNAME 844adfe4500825cf.vercel-dns-017.com.` (su Register, senza redirect di Register) | redirect 308 a `perx.it` configurato su Vercel il 2026-12-03; DNS da aggiornare |
 
 Gli origin Vercel production sono `perx-insight-studio.vercel.app`,
 `catdispatcher.vercel.app` e `bignami-online.vercel.app`; non sono gli URL canonici da mostrare

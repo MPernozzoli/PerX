@@ -9,47 +9,54 @@ interface ContactNotificationProps {
   email?: string
   company?: string
   message?: string
+  locale?: 'it' | 'en'
 }
 
-const ContactNotificationEmail = ({ name, email, company, message }: ContactNotificationProps) => (
-  <Html lang="it" dir="ltr">
+const ContactNotificationEmail = ({ name, email, company, message, locale = 'it' }: ContactNotificationProps) => {
+  const english = locale === 'en'
+  const copy = english
+    ? { preview: 'New contact enquiry from', title: 'New contact enquiry from PerX.it', name: 'Name', email: 'Email', company: 'Firm / Company', message: 'Message', from: 'a user' }
+    : { preview: 'Nuova richiesta di contatto da', title: 'Nuova richiesta di contatto da PerX.it', name: 'Nome', email: 'Email', company: 'Studio / Azienda', message: 'Messaggio', from: 'un utente' }
+  return (
+  <Html lang={locale} dir="ltr">
     <Head />
-    <Preview>Nuova richiesta di contatto da {name || 'un utente'}</Preview>
+    <Preview>{copy.preview} {name || copy.from}</Preview>
     <Body style={main}>
       <Container style={container}>
-        <Heading style={h1}>Nuova richiesta di contatto da PerX.it</Heading>
+        <Heading style={h1}>{copy.title}</Heading>
 
         <Section style={fieldSection}>
-          <Text style={label}>Nome</Text>
+          <Text style={label}>{copy.name}</Text>
           <Text style={value}>{name || '-'}</Text>
         </Section>
 
         <Section style={fieldSection}>
-          <Text style={label}>Email</Text>
+          <Text style={label}>{copy.email}</Text>
           <Text style={value}>{email || '-'}</Text>
         </Section>
 
         {company && (
           <Section style={fieldSection}>
-            <Text style={label}>Studio / Azienda</Text>
+            <Text style={label}>{copy.company}</Text>
             <Text style={value}>{company}</Text>
           </Section>
         )}
 
         <Hr style={divider} />
 
-        <Text style={label}>Messaggio</Text>
+        <Text style={label}>{copy.message}</Text>
         <Section style={messageBox}>
           <Text style={messageText}>{message || '-'}</Text>
         </Section>
       </Container>
     </Body>
   </Html>
-)
+  )
+}
 
 export const template = {
   component: ContactNotificationEmail,
-  subject: (data: Record<string, any>) => `Nuova richiesta informazioni PerX da ${data.name || 'un utente'}`,
+  subject: (data: Record<string, any>) => data.locale === 'en' ? `New PerX enquiry from ${data.name || 'a user'}` : `Nuova richiesta informazioni PerX da ${data.name || 'un utente'}`,
   displayName: 'Notifica contatto al team',
   to: 'info@perx.it',
   previewData: { name: 'Marco Rossi', email: 'marco@example.com', company: 'Studio Legale Rossi', message: 'Vorrei sapere di più su PerX.' },
